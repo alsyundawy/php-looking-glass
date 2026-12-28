@@ -33,7 +33,10 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DEFAULT_BRANCH: main
-          VALIDATE_ALL_CODEBASE: false
+          VALIDATE_ALL_CODEBASE: true
+          LINTER_RULES_PATH: .
+          PHP_PHPCS_FILE_NAME: phpcs.xml
+          VALIDATE_HTML: true
           VALIDATE_PHP_BUILTIN: true
           VALIDATE_PHP_PHPCS: true
           VALIDATE_JAVASCRIPT_ES: true
