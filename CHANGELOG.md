@@ -7,6 +7,56 @@ All notable changes to the **Alsyundawy Looking Glass** project will be document
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.4] - 2026-12-29
+
+### Security (OWASP Top 10:2025 & CWE)
+
+- **CSP Nonce Enforcement:** Replaced `'unsafe-inline'` in `script-src` with a per-request cryptographic CSP nonce (`base64_encode(random_bytes(16))`), emitted on all executable `<script>` elements. Conditionalized `upgrade-insecure-requests` to HTTPS requests only so plain HTTP localhost/LAN deployments remain intact.
+- **Download Handler Hardening:** Fixed `realpath()` directory prefix bypass by requiring trailing `DIRECTORY_SEPARATOR` (`CWE-22`). Replaced extension denylist with strict allowlist (`bin`, `zip`, `dat`, `test`, `img`, `iso`). Sanitized `Content-Disposition` filenames against header injection, blocked null bytes and dotfiles, and capped dynamic stream fallback at `MAX_DYNAMIC_DOWNLOAD_MB = 2048` with `PHP_INT_MAX` overflow guard (`CWE-770`).
+- **SSRF & Option-Injection Defense (`validateHost()`):** Rejected leading `-` option prefixes and blocked private, loopback, link-local (`169.254.169.254`), reserved IP ranges, `localhost`, `.local`, and `.internal` hostnames unless `$allowPrivateTargets = true` is explicitly configured (`OWASP A01:2025` / `CWE-918`).
+- **Reverse-Proxy TLS Detection (`isHttpsRequest()`):** Replaced raw substring matching for Cloudflare `CF-Visitor` with safe `json_decode()`, tightened RFC 7239 `Forwarded` `proto=https` regex to token boundaries, and safely cast `SERVER_PORT`.
+- **Transport & Information Exposure Headers:** Added `Cross-Origin-Opener-Policy: same-origin`, removed `X-Powered-By` via `header_remove()`, and aligned `<meta name="referrer">` with HTTP `Referrer-Policy: strict-origin-when-cross-origin` (`OWASP A02:2025` / `CWE-200`).
+- **Session Concurrency & POST Content-Type Race:** Released PHP session locks via `session_write_close()` prior to blocking `proc_open()` network calls, and returned structured JSON errors for AJAX (`whois`, `dnslookup`) CSRF/validation failures.
+- **Error Page Hardening (`400.html`–`504.html`):** Removed inline `onclick="safeNavigateBack()"` handlers across all 8 error pages in favor of `addEventListener`, replaced bypassable `document.referrer.includes(host)` checks with strict `new URL(document.referrer).host === window.location.host` verification.
+- **Runtime PHP2Shell Advisory (`CVE-2026-109618` / `CVE-2026-109619`):** Documented that `session.upload_progress.enabled` is `PHP_INI_PERDIR` (must be disabled in `php.ini` / `.user.ini` alongside upgrading PHP to `8.2.35+`, `8.3.36+`, `8.4.27+`, or `8.5.12+`).
+
+### Performance, Core Web Vitals & Dead Code Removal
+
+- **Eliminated Dead Assets:** Removed unused PureCSS 3.0.0 CDN stylesheet, unused `Montserrat` and `Roboto` Google Font families, unused `cdnjs.cloudflare.com` `dns-prefetch`/`preconnect`/CSP entries, and dead `.btn-green` CSS selector.
+- **LCP & CLS Optimization:** Added `<link rel="preload" as="image" href="hero-lg.webp" fetchpriority="high">`, removed `loading="lazy"` from above-the-fold header logo, and added explicit `width="39" height="36"` and `width="220" height="204"` attributes matching `lg-logo.webp` (`456×423`).
+- **Streaming Layout Thrash Fix:** Replaced per-chunk jQuery page scroll animation inside `network-test-form` streaming reader with a single initial scroll plus container `scrollTop = scrollHeight`, and flushed trailing multibyte UTF-8 bytes via `decoder.decode()`.
+- **Dead Runtime Config Cleanup:** Removed ineffective runtime `@ini_set()` calls for `PHP_INI_SYSTEM` directives (`realpath_cache_*`, `opcache.*`) and documented them accurately for `php.ini`.
+- **WHOIS Parser Optimization:** Replaced `explode(':', $line, 2)` with `strpos()`/`substr()` to reduce intermediate allocations.
+
+### SEO 2026 & Structured Data
+
+- Fixed double-escaping in `$metaDescription` (escape only at HTML attribute echo points).
+- Pinned JSON-LD `dateModified` to `APP_UPDATED` instead of runtime `date('Y-m-d')`.
+- Fixed non-existent `screenshot.png` reference in `SoftwareApplication` schema to `php-looking-glass.png`.
+- Removed unused `SearchAction` (`/?q=...`) from `WebSite` schema.
+- Corrected `og:image:width` / `og:image:height` to actual `social-share-image.png` dimensions (`1134×909`).
+- Added `hreflang="x-default"` alternate and switched favicon/manifest URLs to relative paths for subdirectory deployments.
+- Populated `site.webmanifest` with application metadata (`name`, `short_name`, `description`, `start_url`, `theme_color`, `background_color`).
+
+### Accessibility (WCAG 2.2 AA/AAA) & Responsive Design (VGA–4K)
+
+- Added missing `role="tablist"` / `aria-label` on `#networkTestTabs` and `role="presentation"` on tab `<li>` items.
+- Added `aria-live="polite"` on terminal output boxes, `role="alert"` on error banners, `aria-pressed` sync on `#themeToggle`, `aria-expanded` sync on `.whois-raw-toggle`, skip-to-main-content link, `:focus-visible` outlines, `scroll-margin-top`, and `prefers-reduced-motion` support.
+- Upgraded semantic heading hierarchy (`h1` → `h2` → `h3`) without altering visual styling.
+- Darkened bright gradient stops across download buttons, WHOIS header/toggle, and DNS badges/headers so every foreground/background pair empirically passes WCAG 2.2 AA (`4.63:1`–`10.36:1`; error pages `4.73:1`–`17.85:1`).
+- Fixed iOS Safari auto-zoom (`font-size: 16px` on mobile form inputs), raised mobile typography readability floor, enforced `44px` mobile touch targets, wired `var(--safe-*)` tokens, added `3840px` 4K, `430px`, `393px`, `360px`, `320px`, and landscape mobile media queries, and hardened all 8 error pages with `viewport-fit=cover`, `overflow-x: clip`, and `100dvh`.
+
+### Compatibility, Client JS & Repository Hygiene
+
+- Added safe `PHP_SAPI === 'cli-server'` static asset pass-through router (confined to `__DIR__ . DIRECTORY_SEPARATOR`, blocking dotfiles and `.php`).
+- Added Darwin/BSD native flag selection for `ping`, `ping6`, `traceroute`, and `traceroute6`.
+- Hardened client JS: replaced blocking `alert()` calls with inline error banners, added `AbortController` fallback for `AbortSignal.timeout()`, validated `data.ip` payloads, surfaced `dnslookup` per-type errors in the UI, allowlisted dynamic FA icons & CSS tokens, wrapped theme `localStorage` writes in `try/catch`, and added passive scroll listener.
+- Updated `README.md`, `README-ID.md`, `DOCNOTE.md`, `SECURITY.md`, `phpcs.xml`, `phpstan.neon`, `psalm.xml`, and `.php-cs-fixer.dist.php` to `1.1.4`; fixed broken `ALSYUNDAWY-LG-GITHUB-2026.php`, `blob/master/LICENSE`, non-existent `402.html`, `$siteUrlv4`/`$siteUrlv6`, and outdated line numbers in docs.
+- Added `.env.example` and updated `.gitignore` to exclude `.env`, `.env.local`, `.env.*.local`, and `.env.vm` (local dev URL `https://alsyundawy.test` stored in gitignored `.env`).
+- Exported 100% byte-for-byte parity release file `lg-github-1.1.4.php`.
+
+---
+
 ## [1.1.3] - 2026-10-26 (Verified 2026-11-01)
 
 ### 14-Pillar Codebase Audit & Quality Gate

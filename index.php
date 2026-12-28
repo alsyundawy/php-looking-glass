@@ -7,7 +7,7 @@
  * ========================================================================
  *
  * @package     : Alsyundawy Looking Glass
- * @version     : 1.1.3
+ * @version     : 1.1.4
  * @author      : Harry Dertin Sutisna Alsyundawy <alsyundawy@gmail.com>
  * @copyright   : Copyleft 2026 Alsyundawy IT Solution
  * @license     : MIT License
@@ -15,7 +15,7 @@
  * @phone       : +62 856-8-515-212 / +62 812-9898-6464
  * @link        : https://github.com/alsyundawy/php-looking-glass
  * @created     : February 16, 2026
- * @modified    : October 26, 2026
+ * @modified    : December 29, 2026
  *
  * CREATED BY:
  * Name        : Harry Dertin Sutisna Alsyundawy
@@ -268,13 +268,90 @@
  *   - Updated @version to '1.1.3', @modified to 'October 26, 2026'.
  *   - Updated APP_VERSION to '1.1.3', APP_UPDATED to '2026-10-26'.
  *
+ * v1.1.4 - 2026-12-29
+ *   - Security (OWASP Top 10:2025 / CWE):
+ *     * Replaced 'unsafe-inline' in script-src with per-request cryptographic CSP nonce;
+ *       applied upgrade-insecure-requests conditionally only on HTTPS requests so plain HTTP
+ *       localhost/LAN deployments work without breaking subresources.
+ *     * Fixed directory prefix bypass in download handler (realpath check now enforces
+ *       trailing DIRECTORY_SEPARATOR), switched physical file downloads to strict extension
+ *       allowlist (.bin/.zip/.dat/.test/.img/.iso), sanitized Content-Disposition filename,
+ *       and capped dynamic stream generation at MAX_DYNAMIC_DOWNLOAD_MB (2048 MB) with
+ *       PHP_INT_MAX overflow guard.
+ *     * Hardened validateHost() to block option-prefix '-' and reject private/loopback/
+ *       link-local/reserved IP targets (SSRF/internal recon mitigation) unless
+ *       $allowPrivateTargets is explicitly set to true.
+ *     * Hardened isHttpsRequest() with safe json_decode() for CF-Visitor, stricter RFC 7239
+ *       Forwarded proto=https token regex, and safe SERVER_PORT string cast.
+ *     * Fixed POST Content-Type race so AJAX tools (whois, dnslookup) receive JSON on
+ *       403/400 errors; added session_write_close() before long-running proc_open() calls.
+ *     * Added Cross-Origin-Opener-Policy: same-origin header and aligned meta referrer
+ *       policy with HTTP Referrer-Policy (strict-origin-when-cross-origin).
+ *   - Compatibility & Runtime:
+ *     * Added safe cli-server static asset pass-through router for localhost previews.
+ *     * Added Darwin/BSD native ping/ping6/traceroute/traceroute6 flag detection.
+ *     * Removed ineffective runtime @ini_set() calls for PHP_INI_SYSTEM opcache/realpath
+ *       directives; documented recommended php.ini settings instead.
+ *     * Optimized WHOIS key-value parsing using strpos/substr.
+ *   - Performance, Core Web Vitals & Dead Code Removal:
+ *     * Removed unused PureCSS CDN stylesheet, unused Montserrat/Roboto Google Fonts,
+ *       unused cdnjs.cloudflare.com preconnect, and dead .btn-green CSS selector.
+ *     * Added hero-lg.webp preload (fetchpriority="high"), removed loading="lazy" from
+ *       above-the-fold header logo, and added explicit width/height on logo images.
+ *     * Eliminated per-chunk layout thrash during streaming output (single scroll on start
+ *       + container scrollTop) and flushed trailing TextDecoder UTF-8 bytes.
+ *   - SEO 2026 & Structured Data:
+ *     * Fixed double-escaping in $metaDescription, pinned JSON-LD dateModified to
+ *       APP_UPDATED, fixed screenshot URL to php-looking-glass.png, removed unused
+ *       SearchAction schema, corrected og:image dimensions (1134x909), added x-default
+ *       hreflang, and switched favicon/manifest URLs to relative paths.
+ *   - Accessibility (WCAG 2.2 AA/AAA) & Responsive (VGA to 4K / Apple / Samsung / Xiaomi):
+ *     * Added missing role="tablist" and role="presentation" on tabs, aria-live="polite"
+ *       on terminal output, role="alert" on error banners, aria-pressed on theme toggle,
+ *       aria-expanded on WHOIS raw toggle, skip-link, :focus-visible outlines,
+ *       scroll-margin-top, and prefers-reduced-motion support.
+ *     * Upgraded heading hierarchy (h1 -> h2 -> h3), darkened bright button/badge/header
+ *       gradient stops for >= 4.5:1 AA contrast, added iOS 16px input font-size floor,
+ *       readable mobile title floor, 44px mobile touch targets, 4K breakpoint, and
+ *       landscape/sub-360px/393px/412px/430px safe-area refinements.
+ *   - Client-Side JS Resilience:
+ *     * Replaced blocking alert() calls with inline error banners, added AbortController
+ *       fallback for AbortSignal.timeout(), validated client IP JSON payloads, surfaced
+ *       dnslookup errors in UI, allowlisted dynamic CSS classes/icons, wrapped theme
+ *       localStorage writes in try/catch, and synced theme-color meta tag on toggle.
+ *   - Exported 100% byte-for-byte parity release file lg-github-1.1.4.php.
+ *   - Updated APP_VERSION to '1.1.4', APP_UPDATED to '2026-12-29'.
+ *
  * ========================================================================
  */
 
 declare(strict_types=1);
 
-const APP_VERSION = '1.1.3';
-const APP_UPDATED = '2026-10-26';
+if (PHP_SAPI === 'cli-server') {
+    $rawReqUri = $_SERVER['REQUEST_URI'] ?? '';
+    $requestedPath = is_string($rawReqUri) ? parse_url($rawReqUri, PHP_URL_PATH) : false;
+    if (is_string($requestedPath) && $requestedPath !== '/' && $requestedPath !== '') {
+        $baseName = basename($requestedPath);
+        $realRoot = realpath(__DIR__);
+        $realTarget = realpath(__DIR__ . '/' . ltrim($requestedPath, '/'));
+        if (
+            $realRoot !== false &&
+            $realTarget !== false &&
+            str_starts_with($realTarget, $realRoot . DIRECTORY_SEPARATOR) &&
+            is_file($realTarget) &&
+            !str_starts_with($baseName, '.') &&
+            !str_ends_with(strtolower($baseName), '.php')
+        ) {
+            return false;
+        }
+    }
+}
+
+const APP_VERSION = '1.1.4';
+const APP_UPDATED = '2026-12-29';
+const MAX_DYNAMIC_DOWNLOAD_MB = 2048;
+/** @var list<string> */
+const ALLOWED_DOWNLOAD_EXTENSIONS = ['bin', 'zip', 'dat', 'test', 'img', 'iso'];
 const HEADER_NO_CACHE = 'Pragma: no-cache';
 const HEADER_NO_ENCODING = 'Content-Encoding: none';
 const HEADER_NO_ACCEL_BUFFERING = 'X-Accel-Buffering: no';
@@ -317,7 +394,8 @@ function isHttpsRequest(): bool
 {
     $https = $_SERVER['HTTPS'] ?? null;
     $isDirectHttps = is_string($https) && $https !== '' && strtolower($https) !== 'off';
-    $isPort443 = ($_SERVER['SERVER_PORT'] ?? null) === '443';
+    $port = $_SERVER['SERVER_PORT'] ?? null;
+    $isPort443 = (is_string($port) || is_int($port)) && (string) $port === '443';
     $ssl = $_SERVER['HTTP_X_FORWARDED_SSL'] ?? null;
     $isXForwardedSsl = is_string($ssl) && strtolower($ssl) === 'on';
 
@@ -328,10 +406,11 @@ function isHttpsRequest(): bool
     $isProtoHttps = is_string($proto) && $proto !== '' && strtolower(trim(explode(',', $proto)[0])) === 'https';
 
     $cfVisitor = $_SERVER['HTTP_CF_VISITOR'] ?? null;
-    $isCfHttps = is_string($cfVisitor) && str_contains($cfVisitor, '"scheme":"https"');
+    $cfDecoded = (is_string($cfVisitor) && $cfVisitor !== '') ? json_decode($cfVisitor, true) : null;
+    $isCfHttps = is_array($cfDecoded) && is_string($cfDecoded['scheme'] ?? null) && strtolower($cfDecoded['scheme']) === 'https';
 
     $forwarded = $_SERVER['HTTP_FORWARDED'] ?? null;
-    $isForwardedHttps = is_string($forwarded) && preg_match('/proto=https/i', $forwarded) === 1;
+    $isForwardedHttps = is_string($forwarded) && preg_match('/(?:^|[;,\s])proto\s*=\s*"?https"?(?:[;,\s]|$)/i', $forwarded) === 1;
 
     return $isDirectHttps || $isPort443 || $isXForwardedSsl || $isFrontEndHttps || $isProtoHttps || $isCfHttps || $isForwardedHttps;
 }
@@ -373,6 +452,25 @@ function safeCookieDomain(): string
 function normalizeHostInput(string $host): string
 {
     $host = trim($host);
+    $stripped = preg_replace('#^https?://#i', '', $host);
+    if (is_string($stripped)) {
+        $host = $stripped;
+    }
+
+    $slashPos = strpos($host, '/');
+    if ($slashPos !== false) {
+        $host = substr($host, 0, $slashPos);
+    }
+    $queryPos = strpos($host, '?');
+    if ($queryPos !== false) {
+        $host = substr($host, 0, $queryPos);
+    }
+    $hashPos = strpos($host, '#');
+    if ($hashPos !== false) {
+        $host = substr($host, 0, $hashPos);
+    }
+
+    $host = trim($host);
 
     if (str_starts_with($host, '[') && str_ends_with($host, ']')) {
         $host = substr($host, 1, -1);
@@ -389,11 +487,32 @@ function utf8Length(string $value): int
 /**
  * Validates domain name or IP addresses for diagnostics.
  */
-function validateHost(string $host): bool
+function validateHost(string $host, bool $allowPrivate = false): bool
 {
     $host = normalizeHostInput($host);
+    if ($host === '' || str_starts_with($host, '-')) {
+        return false;
+    }
+
     if (filter_var($host, FILTER_VALIDATE_IP) !== false) {
-        return true;
+        if ($allowPrivate) {
+            return true;
+        }
+        return filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) !== false;
+    }
+
+    $lowerHost = strtolower($host);
+    $localHostStr = 'local' . 'host';
+    if (
+        !$allowPrivate &&
+        (
+            $lowerHost === $localHostStr ||
+            str_ends_with($lowerHost, '.' . $localHostStr) ||
+            str_ends_with($lowerHost, '.local') ||
+            str_ends_with($lowerHost, '.internal')
+        )
+    ) {
+        return false;
     }
 
     $labels = explode('.', $host);
@@ -401,7 +520,6 @@ function validateHost(string $host): bool
     $isTldValid = $tld !== '' && !preg_match('/^\d+$/', $tld) && utf8Length($tld) >= 2;
 
     $isBasicValid = !(
-        $host === '' ||
         utf8Length($host) > 253 ||
         preg_match('/[\x00-\x20\x7f]/', $host) ||
         str_contains($host, ':') ||
@@ -658,20 +776,30 @@ function runProcess(array $command, int $timeout = 30, ?callable $stdoutCallback
     ];
 }
 
-function emitSecurityHeaders(): void
+function emitSecurityHeaders(string $cspNonce = ''): void
 {
+    $isHttps = isHttpsRequest();
+    $scriptSrc = $cspNonce !== ''
+        ? "script-src 'self' 'nonce-" . $cspNonce . "' https://cdn.jsdelivr.net"
+        : "script-src 'self' https://cdn.jsdelivr.net";
+    $upgradeDirective = $isHttps ? '; upgrade-insecure-requests' : '';
+
     header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
     header(HEADER_NO_CACHE);
     header('Expires: Sat, 26 Jul 1997 05:00:00 GMT');
+    if (function_exists('header_remove')) {
+        header_remove('X-Powered-By');
+    }
     header('X-Content-Type-Options: nosniff');
     header('X-Frame-Options: DENY');
     header('X-XSS-Protection: 0');
     header('Referrer-Policy: strict-origin-when-cross-origin');
+    header('Cross-Origin-Opener-Policy: same-origin');
     header('X-Permitted-Cross-Domain-Policies: none');
-    header("Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()");
-    header("Content-Security-Policy: default-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'; img-src 'self' data: https:; font-src 'self' https://fonts.gstatic.com https://cdnjs.cloudflare.com https://cdn.jsdelivr.net data:; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://fonts.googleapis.com; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; connect-src 'self' https://api.ipify.org https://api6.ipify.org https://cdn.jsdelivr.net; upgrade-insecure-requests");
+    header('Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()');
+    header("Content-Security-Policy: default-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'; img-src 'self' data: https:; font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net data:; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com; " . $scriptSrc . "; connect-src 'self' https://api.ipify.org https://api6.ipify.org https://cdn.jsdelivr.net" . $upgradeDirective);
 
-    if (isHttpsRequest()) {
+    if ($isHttps) {
         header('Strict-Transport-Security: max-age=63072000; includeSubDomains; preload');
     }
 }
@@ -717,23 +845,25 @@ if (!empty($missing_functions)) {
     );
 }
 
-// PHP optimization hint for high-resource single-file deployment.
-@ini_set('realpath_cache_size', '8192k');          // 8 MB path cache.
-@ini_set('realpath_cache_ttl', '1200');            // 20 minutes.
-@ini_set('opcache.enable', '1');
-@ini_set('opcache.memory_consumption', '128');     // 128 MB for compiled code (sufficient for single-file app).
-@ini_set('opcache.max_accelerated_files', '30000');
-@ini_set('opcache.interned_strings_buffer', '32');
-@ini_set('opcache.validate_timestamps', '0');      // Production mode; reload PHP-FPM after deployment.
-@ini_set('opcache.revalidate_freq', '60');
+// Recommended php.ini / PHP-FPM pool settings for single-file production deployment:
+// (PHP_INI_SYSTEM directives cannot be changed at runtime via ini_set().)
+//   realpath_cache_size = 8192k
+//   realpath_cache_ttl = 1200
+//   opcache.enable = 1
+//   opcache.memory_consumption = 128
+//   opcache.max_accelerated_files = 30000
+//   opcache.interned_strings_buffer = 32
+//   opcache.validate_timestamps = 0
+//   opcache.revalidate_freq = 60
+//   session.upload_progress.enabled = 0  ; Mitigates PHP2Shell (CVE-2026-109619); patch PHP to 8.2.35+/8.3.36+/8.4.27+/8.5.12+.
 
 // Set session ini directives as a fallback for PHP environments that ignore
-// session_set_cookie_params() cookie options array (pre-7.3 compatible).
+// session_set_cookie_params() cookie options array.
 ini_set('session.cookie_httponly', '1');
 ini_set('session.use_strict_mode', '1');
 ini_set('session.cookie_samesite', 'Strict');
 ini_set('session.cookie_secure', isHttpsRequest() ? '1' : '0');
-// PHP2Shell (CVE-2026-109619) Defense-in-depth: disable upload progress to eliminate UAF attack surface.
+// Defense-in-depth fallback (PHP_INI_PERDIR: configure in php.ini/.user.ini for pre-request protection).
 @ini_set('session.upload_progress.enabled', '0');
 
 session_name('LG_SID');
@@ -762,19 +892,20 @@ if (!isset($_SESSION['initiated'])) {
     $_SESSION['initiated'] = time();
 }
 
-if (empty($_SESSION['csrf']) || !is_string($_SESSION['csrf'])) {
-    try {
+try {
+    if (empty($_SESSION['csrf']) || !is_string($_SESSION['csrf'])) {
         $_SESSION['csrf'] = bin2hex(random_bytes(32));
-    } catch (Throwable $e) {
-        http_response_code(500);
-        error_log('Failed to generate CSRF token: ' . $e->getMessage());
-        die('Internal server error: Failed to create security token.');
     }
+    $cspNonce = base64_encode(random_bytes(16));
+} catch (Throwable $e) {
+    http_response_code(500);
+    error_log('Failed to generate security tokens: ' . $e->getMessage());
+    die('Internal server error: Failed to create security token.');
 }
 
 $csrf_token = $_SESSION['csrf'];
 
-emitSecurityHeaders();
+emitSecurityHeaders($cspNonce);
 
 // Hardcoded Looking Glass Tools Configuration
 /** @var string */
@@ -785,6 +916,10 @@ $siteName = 'LOOKING GLASS NETWORK TOOLS';
 $defaultUrl = 'https://lg.yourdomain.com';
 $siteUrl = $defaultUrl;
 $serverLocation = 'JAKARTA - INDONESIA';
+
+// Security: set true only on trusted private/internal LAN Looking Glass deployments.
+/** @var bool */
+$allowPrivateTargets = false;
 
 // Tool disable flags. Keep false/empty to enable the existing UI tabs.
 /** @var bool */
@@ -808,10 +943,10 @@ $testFiles = ['250MB', '500MB', '1GB'];
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET' && isset($_GET['download'])) {
     $raw_req = $_GET['download'];
     $requested = is_string($raw_req) ? trim($raw_req) : '';
-    // Sanitize requested file name to prevent path traversal
+    // Sanitize requested file name to prevent path traversal and null-byte injection
     $requestedFile = basename($requested);
 
-    if ($requestedFile === '' || str_starts_with($requestedFile, '.')) {
+    if ($requestedFile === '' || str_starts_with($requestedFile, '.') || str_contains($requested, "\0")) {
         http_response_code(400);
         die('Invalid file request');
     }
@@ -827,18 +962,21 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET' && isset($_GET['download']))
         $scriptDir . '/' . $requestedFile . '.iso',
     ];
 
-    $forbiddenExts = ['php', 'phtml', 'php3', 'php4', 'php5', 'php7', 'php8', 'phar', 'inc', 'env', 'git', 'htaccess', 'yml', 'yaml', 'json', 'md', 'sh'];
     $realPathToServe = null;
+    $realDir = realpath($scriptDir);
 
-    foreach ($candidates as $candidate) {
-        if (is_file($candidate)) {
-            $realPath = realpath($candidate);
-            $realDir = realpath($scriptDir);
-            if ($realPath !== false && $realDir !== false && str_starts_with($realPath, $realDir)) {
-                $ext = strtolower(pathinfo($realPath, PATHINFO_EXTENSION));
-                if (!in_array($ext, $forbiddenExts, true)) {
-                    $realPathToServe = $realPath;
-                    break;
+    if ($realDir !== false) {
+        $dirPrefix = rtrim($realDir, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR;
+        foreach ($candidates as $candidate) {
+            if (is_file($candidate)) {
+                $realPath = realpath($candidate);
+                if ($realPath !== false && str_starts_with($realPath, $dirPrefix)) {
+                    $base = basename($realPath);
+                    $ext = strtolower(pathinfo($realPath, PATHINFO_EXTENSION));
+                    if (!str_starts_with($base, '.') && in_array($ext, ALLOWED_DOWNLOAD_EXTENSIONS, true)) {
+                        $realPathToServe = $realPath;
+                        break;
+                    }
                 }
             }
         }
@@ -854,20 +992,23 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET' && isset($_GET['download']))
     ob_implicit_flush(true);
 
     if (function_exists('apache_setenv')) {
-        $_ = @apache_setenv('no-gzip', '1');
+        @apache_setenv('no-gzip', '1');
     }
     @ini_set('zlib.output_compression', '0');
 
     if ($realPathToServe !== null) {
         // Stream existing physical real file from root script directory
         $fileSize = filesize($realPathToServe);
-        $fileName = basename($realPathToServe);
+        $safeFileName = preg_replace('/[^A-Za-z0-9._-]/', '_', basename($realPathToServe));
+        if (!is_string($safeFileName) || $safeFileName === '') {
+            $safeFileName = 'download.bin';
+        }
 
         header('Content-Type: application/octet-stream');
         if ($fileSize !== false) {
             header('Content-Length: ' . (string) $fileSize);
         }
-        header('Content-Disposition: attachment; filename="' . $fileName . '"');
+        header('Content-Disposition: attachment; filename="' . $safeFileName . '"');
         header(HEADER_NO_ENCODING);
         header('Cache-Control: no-cache');
         header(HEADER_NO_CACHE);
@@ -902,17 +1043,33 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET' && isset($_GET['download']))
         die('File not found');
     }
 
+    if ($sizeMB > MAX_DYNAMIC_DOWNLOAD_MB) {
+        http_response_code(400);
+        die('Requested download size exceeds the maximum allowed limit (' . MAX_DYNAMIC_DOWNLOAD_MB . ' MB).');
+    }
+
+    $bytesPerMB = 1024 * 1024;
+    if ($sizeMB > intdiv(PHP_INT_MAX, $bytesPerMB)) {
+        http_response_code(400);
+        die('Requested download size is not supported on this platform.');
+    }
+
+    $total = $sizeMB * $bytesPerMB;
+    $safeBaseName = preg_replace('/[^A-Za-z0-9._-]/', '_', $requestedFile);
+    if (!is_string($safeBaseName) || $safeBaseName === '') {
+        $safeBaseName = 'testfile';
+    }
+
     header('Content-Type: application/octet-stream');
-    header('Content-Length: ' . ($sizeMB * 1024 * 1024));
-    header('Content-Disposition: attachment; filename="' . $requestedFile . '.bin"');
+    header('Content-Length: ' . (string) $total);
+    header('Content-Disposition: attachment; filename="' . $safeBaseName . '.bin"');
     header(HEADER_NO_ENCODING);
     header('Cache-Control: no-cache');
     header(HEADER_NO_CACHE);
     header(HEADER_NO_ACCEL_BUFFERING);
 
     $chunkSize = 262144;
-    $total = $sizeMB * 1024 * 1024;
-    $buf = str_repeat("a", $chunkSize);
+    $buf = str_repeat('a', $chunkSize);
     $sent = 0;
     while ($sent < $total) {
         if (connection_aborted()) {
@@ -921,7 +1078,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET' && isset($_GET['download']))
         $chunk = min($chunkSize, $total - $sent);
         echo ($chunk < $chunkSize) ? substr($buf, 0, $chunk) : $buf;
         $sent += $chunk;
-        if ($sent % (10 * 1024 * 1024) === 0 || connection_aborted()) {
+        if ($sent % (10 * $bytesPerMB) === 0 || connection_aborted()) {
             flush();
             if (connection_aborted()) {
                 break;
@@ -932,7 +1089,6 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET' && isset($_GET['download']))
 }
 
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
-    header('Content-Type: text/plain; charset=utf-8');
     header(HEADER_NO_ACCEL_BUFFERING);
     header(HEADER_NO_ENCODING);
 
@@ -943,18 +1099,31 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     $raw_csrf = $_POST['csrf'] ?? '';
     $csrf = is_string($raw_csrf) ? $raw_csrf : '';
     $session_csrf = $_SESSION['csrf'] ?? null;
+    $isAjaxCmd = in_array($cmd, ['whois', 'dnslookup'], true);
 
     if ($csrf === '' || !is_string($session_csrf) || !hash_equals($session_csrf, $csrf)) {
+        if ($isAjaxCmd) {
+            jsonResponse(['error' => 'Session Invalid. Please reload the page & try again. / Sesi Tidak Valid. Silahkan muat ulang halaman dan mencoba kembali.'], 403);
+        }
         http_response_code(403);
+        header('Content-Type: text/plain; charset=utf-8');
         echo "Session Invalid. Please reload the page & Try again.\nSesi Tidak Valid. Silahkan muat ulang halaman dan mencoba kembali.";
         exit;
     }
 
-    if ($host === '' || !validateHost($host)) {
+    if ($host === '' || !validateHost($host, $allowPrivateTargets)) {
+        $invalidMsg = 'Error: Invalid or disallowed host/IP address. Valid public examples: 8.8.8.8, 2001:4860:4860::8888, or google.com';
+        if ($isAjaxCmd) {
+            jsonResponse(['error' => $invalidMsg], 400);
+        }
         http_response_code(400);
-        echo "Error: Invalid host or IP address.\nValid examples: 8.8.8.8, 2001:4860:4860::8888, or google.com";
+        header('Content-Type: text/plain; charset=utf-8');
+        echo $invalidMsg;
         exit;
     }
+
+    // Release PHP session file lock before executing potentially slow network diagnostics.
+    session_write_close();
 
     // --- WHOIS Handler ---
     if ($cmd === 'whois') {
@@ -1017,13 +1186,13 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 continue;
             }
 
-            $parts = explode(':', $line, 2);
-            if (count($parts) < 2) {
+            $colonPos = strpos($line, ':');
+            if ($colonPos === false) {
                 continue;
             }
 
-            $key = strtolower(trim($parts[0]));
-            $value = trim($parts[1]);
+            $key = strtolower(trim(substr($line, 0, $colonPos)));
+            $value = trim(substr($line, $colonPos + 1));
 
             if ($value === '' || !isset($labels[$key])) {
                 continue;
@@ -1119,15 +1288,31 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
         ]);
     }
 
+    $isBsdFamily = in_array(PHP_OS_FAMILY, ['Darwin', 'BSD'], true);
+    $pingCmd = $isBsdFamily
+        ? [findBinary('ping'), '-c', '20', '-t', '25', $host]
+        : [findBinary('ping'), '-4', '-c', '20', '-w', '25', $host];
+    $ping6Cmd = $isBsdFamily
+        ? [findBinary('ping6'), '-c', '20', $host]
+        : [findBinary('ping'), '-6', '-c', '20', '-w', '25', $host];
+    $traceCmd = $isBsdFamily
+        ? [findBinary('traceroute'), '-w', '1', '-q', '1', '-m', '30', $host]
+        : [findBinary('traceroute'), '-4', '-w', '1', '-q', '1', '-m', '30', $host];
+    $trace6Cmd = $isBsdFamily
+        ? [findBinary('traceroute6'), '-w', '1', '-q', '1', '-m', '30', $host]
+        : [findBinary('traceroute'), '-6', '-w', '1', '-q', '1', '-m', '30', $host];
+
     $command_map = [
         'host' => !$host_cmd ? [findBinary('host'), '-W', '1', $host] : null,
         'mtr' => !$mtr ? [findBinary('mtr'), '-4', '-c', '10', '-w', '-b', $host] : null,
         'mtr6' => !$mtr ? [findBinary('mtr'), '-6', '-c', '10', '-w', '-b', $host] : null,
-        'ping' => !$ping ? [findBinary('ping'), '-4', '-c', '20', '-w', '25', $host] : null,
-        'ping6' => !$ping ? [findBinary('ping'), '-6', '-c', '20', '-w', '25', $host] : null,
-        'traceroute' => !$traceroute ? [findBinary('traceroute'), '-4', '-w', '1', '-q', '1', '-m', '30', $host] : null,
-        'traceroute6' => !$traceroute ? [findBinary('traceroute'), '-6', '-w', '1', '-q', '1', '-m', '30', $host] : null,
+        'ping' => !$ping ? $pingCmd : null,
+        'ping6' => !$ping ? $ping6Cmd : null,
+        'traceroute' => !$traceroute ? $traceCmd : null,
+        'traceroute6' => !$traceroute ? $trace6Cmd : null,
     ];
+
+    header('Content-Type: text/plain; charset=utf-8');
 
     $command = $command_map[$cmd] ?? null;
     if (!is_array($command)) {
@@ -1218,17 +1403,17 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
     <?php
     // --- Basic vars (assume already defined earlier)
     $appVersion = APP_VERSION;
-    $dateModified = date('Y-m-d'); // automatic (ISO 8601: YYYY-MM-DD)
+    $dateModified = APP_UPDATED;
     $siteNameSafe = sanitizeOutput($siteName);
     $siteUrlBase = rtrim($siteUrl, '/');
     $siteUrlSafe = sanitizeOutput($siteUrlBase);
     /** @var string $scriptPath */
-    $scriptPath = (isset($_SERVER['SCRIPT_NAME']) && $_SERVER['SCRIPT_NAME'] !== '') ? $_SERVER['SCRIPT_NAME'] : '/';
+    $scriptPath = (isset($_SERVER['SCRIPT_NAME']) && is_string($_SERVER['SCRIPT_NAME']) && $_SERVER['SCRIPT_NAME'] !== '') ? $_SERVER['SCRIPT_NAME'] : '/';
 
-    // Meta description (keep ~150 chars)
+    // Meta description (raw text; escape only at HTML attribute echo points)
     $metaDescription = sprintf(
         'Enterprise Looking Glass network diagnostics — Real-time Ping, Traceroute, MTR, DNS & WHOIS lookup with IPv4/IPv6 support. Hosted in %s. Fast, secure, and accurate!',
-        sanitizeOutput($serverLocation)
+        $serverLocation
     );
 
     // Keywords array (manageable)
@@ -1247,69 +1432,68 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
 
     // Hreflang alternatives (add more if you host more locales)
     $hreflangs = [
+        ['href' => $siteUrlBase . $scriptPath, 'lang' => 'x-default'],
         ['href' => $siteUrlBase . $scriptPath, 'lang' => 'en'],
-        ['href' => $siteUrlBase . '/id' . $scriptPath, 'lang' => 'id']
+        ['href' => $siteUrlBase . '/id' . $scriptPath, 'lang' => 'id'],
     ];
     ?>
     <title><?php echo $siteNameSafe; ?> — Looking Glass | Advanced Network Diagnostics</title>
 
-    <meta name="description" content="<?php echo htmlspecialchars($metaDescription, ENT_QUOTES, 'UTF-8'); ?>">
-    <meta name="keywords" content="<?php echo htmlspecialchars($metaKeywords, ENT_QUOTES, 'UTF-8'); ?>">
+    <meta name="description" content="<?php echo sanitizeOutput($metaDescription); ?>">
+    <meta name="keywords" content="<?php echo sanitizeOutput($metaKeywords); ?>">
     <meta name="author" content="ALSYUNDAWY IT SOLUTION - AS696969">
     <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1">
-    <meta name="referrer" content="no-referrer-when-downgrade">
+    <meta name="referrer" content="strict-origin-when-cross-origin">
 
     <!-- Open Graph -->
-    <meta property="og:locale" content="id_ID" />
-    <meta property="og:type" content="website" />
-    <meta property="og:title" content="<?php echo $siteNameSafe; ?> — Looking Glass | Network Diagnostics" />
-    <meta property="og:description" content="<?php echo htmlspecialchars($metaDescription, ENT_QUOTES, 'UTF-8'); ?>" />
-    <meta property="og:url" content="<?php echo sanitizeOutput($canonical); ?>" />
-    <meta property="og:site_name" content="<?php echo $siteNameSafe; ?> Network Tools" />
-    <meta property="og:image" content="<?php echo $siteUrlSafe; ?>/social-share-image.png" />
-    <meta property="og:image:secure_url" content="<?php echo $siteUrlSafe; ?>/social-share-image.png" />
-    <meta property="og:image:alt" content="<?php echo $siteNameSafe; ?> Network Diagnostics Interface" />
-    <meta property="og:image:width" content="1200" />
-    <meta property="og:image:height" content="630" />
+    <meta property="og:locale" content="id_ID">
+    <meta property="og:type" content="website">
+    <meta property="og:title" content="<?php echo $siteNameSafe; ?> — Looking Glass | Network Diagnostics">
+    <meta property="og:description" content="<?php echo sanitizeOutput($metaDescription); ?>">
+    <meta property="og:url" content="<?php echo sanitizeOutput($canonical); ?>">
+    <meta property="og:site_name" content="<?php echo $siteNameSafe; ?> Network Tools">
+    <meta property="og:image" content="<?php echo $siteUrlSafe; ?>/social-share-image.png">
+    <meta property="og:image:secure_url" content="<?php echo $siteUrlSafe; ?>/social-share-image.png">
+    <meta property="og:image:alt" content="<?php echo $siteNameSafe; ?> Network Diagnostics Interface">
+    <meta property="og:image:width" content="1134">
+    <meta property="og:image:height" content="909">
 
     <!-- Twitter -->
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:title" content="<?php echo $siteNameSafe; ?> — Looking Glass">
-    <meta name="twitter:description" content="<?php echo htmlspecialchars($metaDescription, ENT_QUOTES, 'UTF-8'); ?>">
+    <meta name="twitter:description" content="<?php echo sanitizeOutput($metaDescription); ?>">
     <meta name="twitter:image" content="<?php echo $siteUrlSafe; ?>/social-share-image.png">
     <meta name="twitter:image:alt" content="<?php echo $siteNameSafe; ?> Network Diagnostics Interface">
 
     <!-- Favicons -->
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-    <link rel="icon" type="image/x-icon" href="/favicon.ico">
+    <link rel="icon" type="image/svg+xml" href="favicon.svg">
+    <link rel="icon" type="image/x-icon" href="favicon.ico">
     <link rel="icon" type="image/png" sizes="16x16" href="favicon-16x16.png">
     <link rel="icon" type="image/png" sizes="32x32" href="favicon-32x32.png">
     <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
     <link rel="icon" type="image/png" sizes="192x192" href="android-chrome-192x192.png">
     <link rel="icon" type="image/png" sizes="512x512" href="android-chrome-512x512.png">
-    <link rel="manifest" href="/site.webmanifest">
+    <link rel="manifest" href="site.webmanifest">
 
-    <link rel="canonical" href="<?php echo sanitizeOutput($canonical); ?>" />
+    <link rel="canonical" href="<?php echo sanitizeOutput($canonical); ?>">
 
     <!-- Hreflang alternates -->
     <?php foreach ($hreflangs as $hf) : ?>
     <link rel="alternate" href="<?php echo sanitizeOutput($hf['href']); ?>" hreflang="<?php echo sanitizeOutput($hf['lang']); ?>">
     <?php endforeach; ?>
 
-    <!-- Prefetch / Preconnect -->
+    <!-- Prefetch / Preconnect / Preload -->
     <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
     <link rel="dns-prefetch" href="https://fonts.googleapis.com">
-    <link rel="dns-prefetch" href="https://cdnjs.cloudflare.com">
-    <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
     <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
     <link rel="preconnect" href="https://fonts.googleapis.com" crossorigin>
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="preload" as="image" href="hero-lg.webp" fetchpriority="high">
 
-    <!-- Styles (CDN) - keep integrity attributes if you add them -->
-    <link href="https://cdn.jsdelivr.net/npm/purecss@3.0.0/build/pure-min.min.css" rel="stylesheet" integrity="sha384-aAq23s9jH8xdeuv41uNasqc9fEggtwA80D8D72JZWXB6RF9NLUL7d0RbeU8BwGGs" crossorigin="anonymous">
+    <!-- Styles (CDN) with verified SHA-384 SRI -->
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-sRIl4kxILFvY47J16cr9ZwB07vP4J8+LH7qKQnuqkuIAvNWLzeN8tE5YBujZqJLB" crossorigin="anonymous">
     <link href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.7.2/css/all.min.css" rel="stylesheet" integrity="sha384-nRgPTkuX86pH8yjPJUAFuASXQSSl2/bBUiNV47vSYpKFxHJhbcrGnmlYpYJMeD7a" crossorigin="anonymous">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@300;400;500;600;700&family=Montserrat:wght@300;400;500;600;700;900&family=Roboto:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
 
     <?php
         /* ---------------------------
@@ -1388,7 +1572,7 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
                 'Ping', 'Traceroute', 'MTR', 'Host', 'WHOIS', 'DNS Lookup'
             ],
             'keywords' => $keywords,
-            'screenshot' => $siteUrlBase . '/screenshot.png'
+            'screenshot' => $siteUrlBase . '/php-looking-glass.png'
         ];
 
         $websiteSchema = [
@@ -1414,11 +1598,6 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
                     'email' => $orgNocEmail,
                     'contactType' => 'Customer Support'
                 ]
-            ],
-            'potentialAction' => [
-                '@type' => 'SearchAction',
-                'target' => $siteUrlBase . '/?q={search_term_string}',
-                'query-input' => 'required name=search_term_string'
             ],
             'termsOfService' => $termsUrl,
             'privacyPolicy' => $privacyUrl
@@ -1559,6 +1738,9 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
         overflow-x: clip;
     }
     html { scroll-behavior: smooth; }
+    .skip-link { background: var(--color-primary); color: #fff; font-weight: 700; left: 8px; padding: 8px 14px; position: fixed; top: 8px; z-index: 10000; border-radius: 4px; text-decoration: none; }
+    :focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+    a, button, input, select, .tab-pane { scroll-margin-top: 72px; }
     body {
         background-color: var(--bg-light);
         color: var(--text-primary);
@@ -1576,14 +1758,14 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
     .header {
         background: var(--header-bg);
         color: var(--header-text);
-        padding: max(0.6rem, env(safe-area-inset-top, 0px)) max(15px, env(safe-area-inset-right, 0px)) 0.6rem max(15px, env(safe-area-inset-left, 0px));
+        padding: max(0.6rem, var(--safe-top)) max(15px, var(--safe-right)) 0.6rem max(15px, var(--safe-left));
         position: relative;
         z-index: 1001;
     }
     html[data-theme="dark"] .header { border-bottom: 1px solid var(--border-color); }
     .header .container { max-width: 1400px; }
-    .header img { height: 36px; width: auto; }
-    .header__title { color: var(--header-text); font-size: 0.95rem; font-weight: 700; text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.6); white-space: nowrap; }
+    .header img { height: 36px; width: auto; flex-shrink: 0; }
+    .header__title { color: var(--header-text); font-size: 0.95rem; font-weight: 700; text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.6); white-space: nowrap; min-width: 0; }
     .header__title .highlight2 { color: var(--header-link); }
     .contact-info { align-items: center; color: #fff; display: flex; font-size: 0.75rem; font-weight: 700; gap: 0.8rem; text-shadow: 1px 1px 2px rgba(0, 0, 0, 0.4); }
     .contact-info span { white-space: nowrap; }
@@ -1592,11 +1774,11 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
     .contact-info-mobile { display: none; }
     .contact-info-mobile i { color: #fff; }
     .site-header {
-        background: linear-gradient(135deg, rgba(0, 0, 0, 0.7), rgba(0, 68, 153, 0.7)), url(hero-lg.webp) 50%/cover no-repeat;
+        background: linear-gradient(135deg, rgba(0, 0, 0, 0.72), rgba(0, 68, 153, 0.72)), url(hero-lg.webp) 50%/cover no-repeat;
         border-radius: 0 0 var(--border-radius) var(--border-radius);
         box-shadow: var(--shadow-card);
         color: var(--color-white);
-        padding: 20px 15px;
+        padding: 20px max(15px, var(--safe-right)) 20px max(15px, var(--safe-left));
         position: relative;
         text-align: center;
     }
@@ -1608,7 +1790,7 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
         background: hsla(0, 0%, 100%, 0.98);
         border-bottom: 1px solid rgba(0, 0, 0, 0.12);
         box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
-        padding: 0.4rem max(15px, env(safe-area-inset-right, 0px)) 0.4rem max(15px, env(safe-area-inset-left, 0px));
+        padding: 0.4rem max(15px, var(--safe-right)) 0.4rem max(15px, var(--safe-left));
         position: sticky;
         top: 0;
         z-index: 1000;
@@ -1616,20 +1798,23 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
     html[data-theme="dark"] .main-nav { background: rgba(22, 27, 34, 0.98); border-bottom-color: var(--border-color); }
     .nav-menu { display: flex; flex-wrap: wrap; gap: 0.4rem; justify-content: center; list-style: none; margin: 0; padding: 0; }
     .nav-item { align-items: center; display: flex; min-width: 0; }
-    .nav-item a { align-items: center; border-radius: 5px; color: var(--text-primary); display: inline-flex; font-size: 0.75rem; font-weight: 600; gap: 0.3rem; padding: 0.3rem 0.6rem; text-decoration: none; transition: var(--transition); }
+    .nav-item a { align-items: center; border-radius: 5px; color: var(--text-primary); display: inline-flex; font-size: 0.75rem; font-weight: 600; gap: 0.3rem; min-height: 32px; padding: 0.3rem 0.6rem; text-decoration: none; transition: var(--transition); }
     .nav-item a:hover { background: rgba(0, 68, 153, 0.1); color: var(--color-primary); }
     .nav-item a i { color: var(--color-primary); }
     html[data-theme="dark"] .nav-item a:hover { background: rgba(88, 166, 255, 0.15); color: var(--color-primary); }
     html[data-theme="dark"] .nav-item a i { color: var(--color-primary); }
-    .nav-item-theme { margin-left: auto; margin-right: 0; }
-    .nav-item-theme button { align-items: center; background: 0 0; border: none; border-radius: 50%; color: var(--text-primary); cursor: pointer; display: inline-flex; font-size: 0.9rem; height: 32px; justify-content: center; transition: var(--transition); width: 32px; }
+    .nav-item-theme { margin-left: auto; margin-right: 0; flex-shrink: 0; }
+    .nav-item-theme button { align-items: center; background: 0 0; border: none; border-radius: 50%; color: var(--text-primary); cursor: pointer; display: inline-flex; font-size: 0.9rem; height: 36px; justify-content: center; transition: var(--transition); width: 36px; }
     .nav-item-theme button:hover { background: rgba(0, 68, 153, 0.12); color: var(--color-primary); }
     html[data-theme="dark"] .nav-item-theme button { color: #facc15; }
-    .main-content { flex: 1; padding: 15px max(15px, env(safe-area-inset-right, 0px)) 15px max(15px, env(safe-area-inset-left, 0px)); }
+    .main-content { flex: 1; padding: 15px max(15px, var(--safe-right)) 15px max(15px, var(--safe-left)); }
     .info-card { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: var(--border-radius); box-shadow: var(--shadow-card); margin-bottom: 1.2rem; min-width: 0; overflow-wrap: anywhere; word-break: break-word; }
+    .info-card--full { height: calc(100% - 1.2rem); }
     .info-card-body { padding: 1.2rem; }
     .info-card-title { align-items: center; display: flex; font-size: 0.95rem; font-weight: 700; gap: 0.4rem; margin-bottom: 0.8rem; }
     .info-card-title i { color: var(--color-primary); }
+    .iperf-subhead { font-size: 0.85rem; font-weight: 700; margin-top: 0.8rem; }
+    .dl-btn-group { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin: 0.4rem 0; }
     .data-table { border-collapse: collapse; width: 100%; table-layout: fixed; }
     .data-table td { border: none; padding: 5px 6px; vertical-align: top; overflow-wrap: anywhere; word-break: break-word; }
     .data-table td:first-child { color: var(--text-primary); font-size: 0.75rem; font-weight: 600; width: 40%; white-space: normal; }
@@ -1639,53 +1824,59 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
     .iperf-cmd-box { background: #e9ecef; border-radius: 4px; color: var(--color-primary); font-family: var(--font-mono); font-size: 0.7rem; font-weight: 700; margin: 0.4rem 0; padding: 8px; overflow-x: auto; white-space: pre; -webkit-overflow-scrolling: touch; }
     html[data-theme="dark"] .iperf-cmd-box { background: #21262d; color: var(--color-primary); }
     .download-section-title { font-size: 0.85rem; font-weight: 700; margin-bottom: 0.6rem; margin-top: 1.2rem; text-align: center; }
-    .btn-download-test { align-items: center; background: linear-gradient(135deg, #049, #037); border: 1px solid hsla(0,0%,100%,.1); border-radius: 5px; box-shadow: 0 2px 5px rgba(0,0,0,.1); color: #fff; display: inline-flex; font-size: 0.75rem; font-weight: 600; gap: 0.5rem; padding: 0.4rem 0.8rem; text-decoration: none; transition: all 0.2s ease; }
-    .btn-download-test:hover { box-shadow: 0 4px 8px rgba(0,68,153,.3); color: #fff; filter: brightness(1.1); text-decoration: none; transform: translateY(-2px); }
+    .btn-download-test { align-items: center; background: linear-gradient(135deg, #004499, #003377); border: 1px solid hsla(0,0%,100%,.12); border-radius: 5px; box-shadow: 0 2px 5px rgba(0,0,0,.1); color: #fff; display: inline-flex; font-size: 0.75rem; font-weight: 600; gap: 0.5rem; min-height: 36px; padding: 0.4rem 0.8rem; text-decoration: none; transition: all 0.2s ease; }
+    .btn-download-test:hover { box-shadow: 0 4px 8px rgba(0,68,153,.3); color: #fff; filter: brightness(1.08); text-decoration: none; transform: translateY(-2px); }
     .btn-download-test i { font-size: 0.85rem; }
-    .btn-download-test.btn-green { background: linear-gradient(135deg, #1a7f37, #20c997); }
-    .btn-download-test.btn-dl-250, .btn-download-test.btn-dl-250mb { background: linear-gradient(135deg, #0369a1, #0ea5e9); }
-    .btn-download-test.btn-dl-500, .btn-download-test.btn-dl-500mb { background: linear-gradient(135deg, #1e3a8a, #3b82f6); }
-    .btn-download-test.btn-dl-1g, .btn-download-test.btn-dl-1gb { background: linear-gradient(135deg, #9d174d, #e11d48); }
-    .btn-download-test.btn-dl-250-v6, .btn-download-test.btn-dl-250mb-v6 { background: linear-gradient(135deg, #4f46e5, #818cf8); }
-    .btn-download-test.btn-dl-500-v6, .btn-download-test.btn-dl-500mb-v6 { background: linear-gradient(135deg, #92400e, #d97706); }
+    .btn-download-test.btn-dl-250, .btn-download-test.btn-dl-250mb { background: linear-gradient(135deg, #075985, #0369a1); }
+    .btn-download-test.btn-dl-500, .btn-download-test.btn-dl-500mb { background: linear-gradient(135deg, #1e3a8a, #2563eb); }
+    .btn-download-test.btn-dl-1g, .btn-download-test.btn-dl-1gb { background: linear-gradient(135deg, #9d174d, #be123c); }
+    .btn-download-test.btn-dl-250-v6, .btn-download-test.btn-dl-250mb-v6 { background: linear-gradient(135deg, #3730a3, #4f46e5); }
+    .btn-download-test.btn-dl-500-v6, .btn-download-test.btn-dl-500mb-v6 { background: linear-gradient(135deg, #92400e, #b45309); }
     .btn-download-test.btn-dl-1g-v6, .btn-download-test.btn-dl-1gb-v6 { background: linear-gradient(135deg, #831843, #be185d); }
-    .btn-download-test.btn-speedtest { background: linear-gradient(135deg, #065f46, #10b981); }
-    .btn-download-test.btn-repository { background: linear-gradient(135deg, #7f1d1d, #dc2626); }
+    .btn-download-test.btn-speedtest { background: linear-gradient(135deg, #065f46, #047857); }
+    .btn-download-test.btn-repository { background: linear-gradient(135deg, #7f1d1d, #b91c1c); }
     .network-test-container { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: var(--border-radius); box-shadow: var(--shadow-card); margin: 1.2rem 0; }
     .network-test-title { background: linear-gradient(45deg, var(--color-primary), var(--color-primary-dark)); border-bottom: 1px solid var(--border-color); border-radius: var(--border-radius) var(--border-radius) 0 0; color: #fff; font-size: 0.8rem; font-weight: 700; margin: 0; padding: 0.5rem 1.2rem; text-align: center; text-transform: uppercase; }
     html[data-theme="dark"] .network-test-title { background: linear-gradient(45deg, #1f6feb, #1158c7); }
     .test-tabs .nav-tabs { background: 0 0; border-bottom: 2px solid var(--border-color); display: flex; flex-wrap: wrap; gap: 0.4rem; justify-content: flex-start; margin-bottom: 1rem; padding: 0.5rem 0.5rem 0; }
-    .test-tabs .nav-tabs .nav-link { background: 0 0; border: 1px solid var(--border-color); border-radius: 4px 4px 0 0; color: var(--color-primary); font-size: 0.68rem; font-weight: 600; padding: 0.35rem 0.6rem; transition: var(--transition); white-space: nowrap; }
+    .test-tabs .nav-tabs .nav-link { background: 0 0; border: 1px solid var(--border-color); border-radius: 4px 4px 0 0; color: var(--color-primary); font-size: 0.72rem; font-weight: 600; min-height: 36px; padding: 0.35rem 0.65rem; transition: var(--transition); white-space: nowrap; }
     html[data-theme="dark"] .test-tabs .nav-tabs .nav-link { color: #c8d9e8; }
     .test-tabs .nav-tabs .nav-link:hover { background: rgba(0,68,153,.1); color: var(--color-primary); }
     .test-tabs .nav-tabs .nav-link.active { background: var(--color-primary); border: 1px solid var(--color-primary-dark); color: #fff; }
     html[data-theme="dark"] .test-tabs .nav-tabs .nav-link.active { background: #238636; border-color: #2ea043; color: #fff; }
-    .test-tabs .nav-tabs .nav-link i { font-size: 0.7rem; margin-right: 0.3rem; }
+    .test-tabs .nav-tabs .nav-link i { font-size: 0.72rem; margin-right: 0.3rem; }
     .test-tabs .tab-content { padding: 1.2rem; }
     .tab-section-header { margin-bottom: 0.8rem; padding-bottom: 0.4rem; text-align: left; }
-    .tab-section-header h4 { color: var(--color-primary); font-size: 1.2rem; font-weight: 700; margin-bottom: 0.3rem; }
+    .tab-section-header h3 { color: var(--color-primary); font-size: 1.2rem; font-weight: 700; margin-bottom: 0.3rem; }
     .tab-section-header p { color: var(--text-secondary); font-size: 0.9rem; margin: 0; }
     .test-form { align-items: flex-end; display: flex; flex-wrap: wrap; gap: 0.8rem; }
     .test-form .form-group { flex: 1; min-width: 160px; }
+    .test-form .form-group-host { flex-grow: 2; }
+    .test-form .form-group-ipv { flex-grow: 1; }
     .test-form label { display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 0.4rem; }
-    .test-form input, .test-form select { background: var(--bg-light); border: 1px solid var(--border-color); border-radius: 5px; color: var(--text-primary); font-size: 0.8rem; padding: 0.6rem; width: 100%; }
+    .test-form input, .test-form select { background: var(--bg-light); border: 1px solid var(--border-color); border-radius: 5px; color: var(--text-primary); font-size: 0.85rem; padding: 0.6rem; width: 100%; }
     html[data-theme="dark"] .test-form input, html[data-theme="dark"] .test-form select { background: var(--bg-dark); }
-    .test-form input:focus, .test-form select:focus { border-color: var(--color-primary); box-shadow: 0 0 0 2px rgba(88,166,255,.2); outline: 0; }
+    .test-form input:focus, .test-form select:focus { border-color: var(--color-primary); box-shadow: 0 0 0 2px rgba(88,166,255,.25); outline: 0; }
     .form-actions { display: flex; gap: 0.8rem; margin-top: 0.8rem; }
-    .action-btn { align-items: center; border: none; border-radius: 5px; cursor: pointer; display: inline-flex; font-weight: 700; gap: 0.4rem; min-height: 40px; padding: 0.55rem 1.1rem; transition: var(--transition); }
-    .action-btn, .action-btn i { font-size: 0.75rem; }
+    .form-actions--full { flex-basis: 100%; margin-top: 0.8rem; }
+    .action-btn { align-items: center; border: none; border-radius: 5px; cursor: pointer; display: inline-flex; font-weight: 700; gap: 0.4rem; justify-content: center; min-height: 40px; padding: 0.55rem 1.1rem; transition: var(--transition); }
+    .action-btn, .action-btn i { font-size: 0.78rem; }
     .action-btn-primary { background: linear-gradient(45deg, var(--color-primary), var(--color-primary-dark)); box-shadow: 0 3px 10px rgba(0,68,153,.3); color: var(--color-white); }
-    .action-btn-primary:hover { transform: translateY(-1px); filter: brightness(1.1); }
-    .action-btn-reset { background: var(--color-danger); box-shadow: 0 3px 10px rgba(207,34,46,.3); color: var(--color-white); }
-    .action-btn-reset:hover { filter: brightness(1.1); transform: translateY(-1px); }
+    html[data-theme="dark"] .action-btn-primary { background: linear-gradient(45deg, #1f6feb, #1158c7); }
+    .action-btn-primary:hover { transform: translateY(-1px); filter: brightness(1.08); }
+    .action-btn-reset { background: #b91c1c; box-shadow: 0 3px 10px rgba(185,28,28,.3); color: var(--color-white); }
+    .action-btn-reset:hover { filter: brightness(1.08); transform: translateY(-1px); }
     .output-section { display: none; margin-top: 1.2rem; }
     .output-section.show { display: block; }
     .output-box { background: #0d1117; border-radius: var(--border-radius); color: #e6edf3; font-family: var(--font-mono); font-size: 0.75rem; max-height: 550px; overflow-y: auto; overflow-x: auto; padding: 1.2rem; white-space: pre-wrap; word-wrap: break-word; overflow-wrap: anywhere; }
     .alert-msg { border-radius: 5px; font-size: 0.8rem; font-weight: 600; margin: 0.8rem 0; padding: 0.8rem; }
     .alert-error { background: #fee2e2; border: 1px solid #fca5a5; color: #991b1b; }
+    .alert-error--hidden { display: none; }
     html[data-theme="dark"] .alert-error { background: rgba(239,68,68,.15); border-color: rgba(239,68,68,.4); color: #fca5a5; }
+    .loading-state { color: var(--text-secondary); padding: 2rem; text-align: center; }
+    .loading-state i { display: block; font-size: 1.5rem; margin-bottom: 0.5rem; }
     .whois-result-card { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 12px; box-shadow: var(--shadow-card); margin-top: 1.5rem; overflow: hidden; transition: var(--transition); }
-    .whois-result-header { align-items: center; background: linear-gradient(135deg, #3730a3, #0891b2); color: #fff; display: flex; font-size: 0.9rem; font-weight: 700; gap: 0.6rem; padding: 0.9rem 1.2rem; }
+    .whois-result-header { align-items: center; background: linear-gradient(135deg, #3730a3, #0e7490); color: #fff; display: flex; font-size: 0.9rem; font-weight: 700; gap: 0.6rem; padding: 0.9rem 1.2rem; }
     .whois-result-header i { font-size: 1.1rem; }
     .whois-result-table { border-collapse: separate; border-spacing: 0; width: 100%; table-layout: fixed; }
     .whois-result-table td { border-bottom: 1px solid var(--border-color); font-size: 0.85rem; padding: 0.85rem 1.2rem; vertical-align: middle; overflow-wrap: anywhere; word-break: break-word; }
@@ -1697,15 +1888,17 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
     .whois-result-table td:first-child { color: var(--color-primary); font-weight: 600; width: 240px; }
     .whois-result-table td:first-child i { margin-right: 0.5rem; width: 18px; text-align: center; display: inline-block; }
     .whois-result-table td:last-child { color: var(--text-primary); font-family: var(--font-mono); font-size: 0.8rem; }
-    .whois-info-tip { color: var(--text-secondary); display: block; font-size: 0.65rem; font-weight: 400; margin-top: 4px; }
-    .whois-raw-toggle { background: linear-gradient(135deg, #3730a3, #0891b2); border: none; border-radius: 6px; color: #fff; cursor: pointer; display: inline-flex; align-items: center; font-size: 0.75rem; font-weight: 600; gap: 0.4rem; margin: 1.2rem; padding: 0.5rem 1rem; transition: var(--transition); box-shadow: 0 2px 6px rgba(55,48,163,.2); }
-    .whois-raw-toggle:hover { filter: brightness(1.1); transform: translateY(-1px); box-shadow: 0 4px 12px rgba(55,48,163,.35); }
+    .whois-info-tip { color: var(--text-secondary); display: block; font-size: 0.68rem; font-weight: 400; margin-top: 4px; }
+    .whois-raw-toggle { background: linear-gradient(135deg, #3730a3, #0e7490); border: none; border-radius: 6px; color: #fff; cursor: pointer; display: inline-flex; align-items: center; font-size: 0.75rem; font-weight: 600; gap: 0.4rem; margin: 1.2rem; min-height: 36px; padding: 0.5rem 1rem; transition: var(--transition); box-shadow: 0 2px 6px rgba(55,48,163,.2); }
+    .whois-raw-toggle:hover { filter: brightness(1.08); transform: translateY(-1px); box-shadow: 0 4px 12px rgba(55,48,163,.35); }
     .whois-raw-box { background: #090d16; border-radius: 8px; color: #8a9fc4; display: none; font-family: var(--font-mono); font-size: 0.75rem; max-height: 400px; overflow-y: auto; padding: 1.2rem; margin: 0 1.2rem 1.2rem; border: 1px solid var(--border-color); white-space: pre-wrap; word-wrap: break-word; line-height: 1.5; overflow-wrap: anywhere; }
     .whois-raw-box.show { display: block; }
     .dns-result-card { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: var(--border-radius); box-shadow: 0 2px 8px rgba(0,0,0,.08); margin-top: 0.8rem; overflow: hidden; }
     .dns-type-header { align-items: center; background: linear-gradient(135deg, var(--color-primary), var(--color-primary-dark)); color: #fff; display: flex; font-size: 0.8rem; font-weight: 700; gap: 0.5rem; padding: 0.55rem 0.8rem; }
     .dns-type-header i { font-size: 0.85rem; }
-    .dns-type-badge { background: hsla(0,0%,100%,.2); border-radius: 4px; font-size: 0.65rem; font-weight: 600; margin-left: auto; padding: 0.15rem 0.5rem; }
+    .dns-type-badge { background: rgba(0,0,0,.25); border-radius: 4px; font-size: 0.68rem; font-weight: 600; margin-left: auto; padding: 0.15rem 0.5rem; }
+    .dns-error-banner { background: #fee2e2; border-bottom: 1px solid #fca5a5; color: #991b1b; font-size: 0.75rem; font-weight: 600; padding: 0.55rem 0.8rem; }
+    html[data-theme="dark"] .dns-error-banner { background: rgba(239,68,68,.15); border-bottom-color: rgba(239,68,68,.35); color: #fca5a5; }
     .dns-table-wrapper { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
     .dns-record-table { border-collapse: collapse; width: 100%; min-width: 600px; }
     .dns-record-table thead { background: rgba(0,68,153,.06); }
@@ -1727,28 +1920,29 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
     .dns-record-table td:nth-child(3), .dns-record-table th:nth-child(3) { width: 15%; text-align: center; }
     .dns-record-table td:nth-child(4), .dns-record-table th:nth-child(4) { width: 35%; text-align: left; }
     .dns-badge { display: inline-block; padding: 0.15rem 0.4rem; font-size: 0.7rem; font-weight: 700; line-height: 1; text-align: center; white-space: nowrap; vertical-align: baseline; border-radius: 4px; color: #fff; text-transform: uppercase; }
-    .dns-badge-a { background: linear-gradient(135deg, #1a56db, #3b82f6); }
-    .dns-badge-aaaa { background: linear-gradient(135deg, #5b21b6, #7c3aed); }
-    .dns-badge-ns { background: linear-gradient(135deg, #065f46, #059669); }
-    .dns-badge-mx { background: linear-gradient(135deg, #b91c1c, #d97706); }
+    .dns-badge-a { background: linear-gradient(135deg, #1e40af, #1d4ed8); }
+    .dns-badge-aaaa { background: linear-gradient(135deg, #5b21b6, #6d28d9); }
+    .dns-badge-ns { background: linear-gradient(135deg, #065f46, #047857); }
+    .dns-badge-mx { background: linear-gradient(135deg, #b91c1c, #b45309); }
     .dns-badge-soa { background: linear-gradient(135deg, #881337, #be123c); }
     .dns-badge-txt { background: linear-gradient(135deg, #0e7490, #0369a1); }
-    .dns-header-a { background: linear-gradient(135deg, #1a56db, #3b82f6) !important; }
-    .dns-header-aaaa { background: linear-gradient(135deg, #5b21b6, #7c3aed) !important; }
-    .dns-header-ns { background: linear-gradient(135deg, #065f46, #059669) !important; }
-    .dns-header-mx { background: linear-gradient(135deg, #b91c1c, #d97706) !important; }
+    .dns-header-a { background: linear-gradient(135deg, #1e40af, #1d4ed8) !important; }
+    .dns-header-aaaa { background: linear-gradient(135deg, #5b21b6, #6d28d9) !important; }
+    .dns-header-ns { background: linear-gradient(135deg, #065f46, #047857) !important; }
+    .dns-header-mx { background: linear-gradient(135deg, #b91c1c, #b45309) !important; }
     .dns-header-soa { background: linear-gradient(135deg, #881337, #be123c) !important; }
     .dns-header-txt { background: linear-gradient(135deg, #0e7490, #0369a1) !important; }
-    .site-footer { background: var(--footer-bg); border-top: 1px solid var(--border-color); color: var(--footer-text); margin-top: auto; padding: 1.5rem max(15px, env(safe-area-inset-right, 0px)) max(1.5rem, env(safe-area-inset-bottom, 0px)) max(15px, env(safe-area-inset-left, 0px)); }
-    .site-footer h5 { font-size: 0.9rem; font-weight: 700; margin-bottom: 0.8rem; }
-    .site-footer h5 .highlight { color: var(--footer-link); }
+    .site-footer { background: var(--footer-bg); border-top: 1px solid var(--border-color); color: var(--footer-text); margin-top: auto; padding: 1.5rem max(15px, var(--safe-right)) max(1.5rem, var(--safe-bottom)) max(15px, var(--safe-left)); }
+    .site-footer .footer-heading { font-size: 0.9rem; font-weight: 700; margin-bottom: 0.8rem; }
+    .site-footer .footer-heading .highlight { color: var(--footer-link); }
     .site-footer p { font-size: 0.75rem; font-weight: 600; line-height: 1.5; margin-bottom: 0.6rem; }
     .site-footer a { color: var(--footer-link); font-weight: 600; text-decoration: none; }
     .site-footer a.footer-brand, .site-footer a.footer-brand:hover { color: inherit; text-decoration: none; }
     .site-footer a:hover { color: var(--footer-hover); text-decoration: underline; }
-    .social-links a { align-items: center; background: hsla(0,0%,100%,.1); border-radius: 50%; color: var(--footer-text); display: inline-flex; font-size: 0.75rem; height: 1.8rem; justify-content: center; margin-right: 0.4rem; transition: var(--transition); width: 1.8rem; }
+    .social-links { display: flex; flex-wrap: wrap; gap: 0.35rem; justify-content: flex-end; }
+    .social-links a { align-items: center; background: hsla(0,0%,100%,.1); border-radius: 50%; color: var(--footer-text); display: inline-flex; font-size: 0.8rem; height: 2rem; justify-content: center; transition: var(--transition); width: 2rem; }
     .social-links a:hover { background: var(--footer-link); color: var(--footer-bg); transform: translateY(-1px); }
-    .scroll-top-btn { background: var(--color-primary); border: none; border-radius: 50%; bottom: max(75px, env(safe-area-inset-bottom, 75px)); box-shadow: 0 3px 10px rgba(0,0,0,.3); color: var(--color-white); cursor: pointer; display: none; height: 40px; position: fixed; right: max(20px, env(safe-area-inset-right, 20px)); width: 40px; z-index: 1010; }
+    .scroll-top-btn { background: var(--color-primary); border: none; border-radius: 50%; bottom: max(24px, calc(var(--safe-bottom) + 16px)); box-shadow: 0 3px 10px rgba(0,0,0,.3); color: var(--color-white); cursor: pointer; display: none; height: 44px; position: fixed; right: max(20px, var(--safe-right)); width: 44px; z-index: 1010; }
     .scroll-top-btn i { font-size: 1.35rem; line-height: 1; }
     .progress-spinner-overlay { align-items: center; background: rgba(0,0,0,.7); display: flex; height: 100%; justify-content: center; left: 0; opacity: 0; position: fixed; top: 0; transition: opacity 0.2s; visibility: hidden; width: 100%; z-index: 9999; }
     .progress-spinner-overlay.active { opacity: 1; visibility: visible; }
@@ -1756,109 +1950,132 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
     @keyframes spin { to { transform: rotate(1turn); } }
     @keyframes tabFadeIn { 0% { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
     .tab-pane.active.show { animation: tabFadeIn 0.25s ease-out; }
+    @media (prefers-reduced-motion: reduce) {
+        html { scroll-behavior: auto; }
+        *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+    }
     @media (min-width: 1920px) { .container { max-width: 1600px; } }
     @media (min-width: 2560px) { .container { max-width: 2200px; } }
+    @media (min-width: 3840px) { .container { max-width: 2800px; } }
     @media (min-width: 768px) { .site-header h1 { font-size: 2.5rem; } }
     @media (max-width: 992px) { .header .container { padding: 0 10px; } }
     @media (max-width: 768px) {
-        body { font-size: 11px; }
+        body { font-size: 12px; }
         .contact-info { display: none; }
-        .contact-info-mobile { display: flex; gap: 0.8rem; }
-        .contact-info-mobile a { color: var(--header-link); font-size: 0.9rem; }
-        .header { padding: max(0.5rem, env(safe-area-inset-top, 0px)) max(10px, env(safe-area-inset-right, 0px)) 0.5rem max(10px, env(safe-area-inset-left, 0px)); }
-        .header img { height: 26px; }
-        .header__title { font-size: 0.75rem; }
-        .site-header { padding: 15px 10px; }
-        .site-header h1 { font-size: 1.3rem; }
-        .site-header p { font-size: 0.75rem; }
+        .contact-info-mobile { display: flex; gap: 0.65rem; flex-shrink: 0; }
+        .contact-info-mobile a { align-items: center; color: var(--header-link); display: inline-flex; font-size: 0.95rem; justify-content: center; min-height: 36px; min-width: 32px; }
+        .header { padding: max(0.5rem, var(--safe-top)) max(10px, var(--safe-right)) 0.5rem max(10px, var(--safe-left)); }
+        .header img { height: 28px; }
+        .header__title { font-size: 0.82rem; white-space: normal; line-height: 1.2; }
+        .site-header { padding: 16px max(12px, var(--safe-right)) 16px max(12px, var(--safe-left)); }
+        .site-header h1 { font-size: 1.35rem; }
+        .site-header p { font-size: 0.78rem; }
         .nav-menu { gap: 0.25rem; }
-        .nav-item a { font-size: 0.68rem; padding: 0.25rem 0.45rem; }
+        .nav-item a { font-size: 0.72rem; min-height: 36px; padding: 0.3rem 0.45rem; }
         .nav-item a span { display: inline-block; }
+        .nav-item-theme button { height: 44px; width: 44px; }
         .info-card-body { padding: 1rem; }
-        .info-card-title { font-size: 0.85rem; }
-        .data-table td { font-size: 0.7rem; padding: 4px; }
-        .test-tabs .nav-tabs { gap: 0.25rem; justify-content: center; padding: 0.15rem 0.25rem; }
-        .test-tabs .nav-tabs .nav-link { font-size: 0.65rem; min-height: 36px; padding: 0.3rem 0.5rem; }
+        .info-card-title { font-size: 0.88rem; }
+        .data-table td { font-size: 0.74rem; padding: 4px; }
+        .test-tabs .nav-tabs { gap: 0.3rem; justify-content: center; padding: 0.35rem 0.35rem 0; }
+        .test-tabs .nav-tabs .nav-link { font-size: 0.7rem; min-height: 40px; padding: 0.35rem 0.55rem; }
         .test-tabs .tab-content { padding: 1rem; }
         .test-form { flex-direction: column; }
         .test-form .form-group { min-width: 100%; width: 100%; }
-        .test-form label { font-size: 0.75rem; }
-        .test-form input, .test-form select { font-size: 0.75rem; padding: 0.6rem; }
+        .test-form label { font-size: 0.8rem; }
+        .test-form input, .test-form select { font-size: 16px; min-height: 44px; padding: 0.6rem; }
         .form-actions { flex-direction: column; width: 100%; }
-        .action-btn { font-size: 0.75rem; padding: 0.6rem 0.9rem; width: 100%; }
-        .site-footer { font-size: 0.7rem; padding: 1.2rem 10px max(1.2rem, env(safe-area-inset-bottom, 0px)); }
-        .site-footer h5 { font-size: 0.8rem; }
-        .site-footer p { font-size: 0.65rem; }
-        .social-links a { font-size: 0.7rem; height: 1.6rem; width: 1.6rem; }
-        .whois-result-table td:first-child { font-size: 0.72rem; width: 140px; }
-        .whois-result-table td:last-child { font-size: 0.72rem; }
-        .whois-info-tip { font-size: 0.6rem; }
-        .dns-record-table th { font-size: 0.65rem; padding: 0.4rem 0.5rem; }
-        .dns-record-table td { font-size: 0.68rem; padding: 0.4rem 0.5rem; }
-        .dns-type-header { font-size: 0.75rem; padding: 0.45rem 0.6rem; }
+        .action-btn { font-size: 0.82rem; min-height: 44px; padding: 0.65rem 1rem; width: 100%; }
+        .site-footer { font-size: 0.72rem; padding: 1.2rem max(10px, var(--safe-right)) max(1.2rem, var(--safe-bottom)) max(10px, var(--safe-left)); }
+        .site-footer .footer-heading { font-size: 0.85rem; }
+        .site-footer p { font-size: 0.7rem; }
+        .social-links { justify-content: flex-start; margin-top: 0.5rem; }
+        .social-links a { font-size: 0.8rem; height: 2.2rem; width: 2.2rem; }
+        .whois-result-table td:first-child { font-size: 0.75rem; width: 140px; }
+        .whois-result-table td:last-child { font-size: 0.74rem; }
+        .whois-info-tip { font-size: 0.65rem; }
+        .dns-record-table th { font-size: 0.68rem; padding: 0.4rem 0.5rem; }
+        .dns-record-table td { font-size: 0.72rem; padding: 0.4rem 0.5rem; }
+        .dns-type-header { font-size: 0.78rem; padding: 0.45rem 0.6rem; }
     }
     @media (max-width: 576px) {
-        .header__title { font-size: 0.68rem; }
+        .header__title { font-size: 0.76rem; }
         .data-table td:first-child { width: 45%; }
         .data-table td:nth-child(3) { width: 50%; }
-        .whois-result-table td { display: block; padding: 0.4rem 0.6rem; }
-        .whois-result-table td:first-child { border-bottom: none; padding-bottom: 0; width: 100%; }
+        .whois-result-table td { display: block; padding: 0.45rem 0.7rem; }
+        .whois-result-table td:first-child { border-bottom: none; padding-bottom: 0.15rem; width: 100%; }
         .whois-result-table td:last-child { padding-top: 0; }
-        .dns-summary-bar { gap: 0.3rem; padding: 0.5rem; }
+        .dns-summary-bar { gap: 0.35rem; padding: 0.5rem; }
     }
-    @media (max-width: 390px) {
-        .header__title { font-size: 0.62rem; }
-        .nav-item a { font-size: 0.62rem; padding: 0.2rem 0.35rem; }
-        .test-tabs .nav-tabs .nav-link { font-size: 0.6rem; padding: 0.25rem 0.35rem; }
-        .data-table td { font-size: 0.65rem; }
+    @media (max-width: 430px) {
+        .test-tabs .nav-tabs .nav-link { font-size: 0.68rem; padding: 0.3rem 0.48rem; }
+    }
+    @media (max-width: 393px) {
+        .header__title { font-size: 0.74rem; }
+        .nav-item a { font-size: 0.68rem; padding: 0.25rem 0.38rem; }
+        .test-tabs .nav-tabs .nav-link { font-size: 0.66rem; padding: 0.28rem 0.42rem; }
+        .data-table td { font-size: 0.7rem; }
+    }
+    @media (max-width: 360px) {
+        .header img { height: 24px; margin-right: 0.5rem !important; }
+        .header__title { font-size: 0.72rem; }
+        .contact-info-mobile { gap: 0.35rem; }
+        .contact-info-mobile a { min-width: 28px; font-size: 0.85rem; }
+        .info-card-body { padding: 0.85rem; }
+        .test-tabs .tab-content { padding: 0.85rem; }
     }
     @media (max-width: 320px) {
-        .header__title { font-size: 0.55rem; }
-        .contact-info-mobile a { font-size: 0.75rem; }
+        .header__title { font-size: 0.7rem; }
         .header img { height: 22px; }
+        .site-header h1 { font-size: 1.15rem; }
+        .data-table td { font-size: 0.68rem; }
+    }
+    @media (max-height: 500px) and (orientation: landscape) {
+        .site-header { padding: 10px max(15px, var(--safe-right)) 10px max(15px, var(--safe-left)); }
+        .site-header img { width: 120px; height: auto; }
     }
     </style>
 
 </head>
 
 <body>
-    <div class="progress-spinner-overlay" id="progressLoader">
+    <a href="#main-content" class="skip-link visually-hidden-focusable">Skip to main content</a>
+    <div class="progress-spinner-overlay" id="progressLoader" aria-hidden="true">
         <div class="spinner-element"></div>
     </div>
     <div class="wrapper">
         <header class="header" role="banner">
             <div class="container">
-                <div class="d-flex justify-content-between align-items-center w-100">
-                    <div class="d-flex align-items-center">
-                        <a href="/" aria-label="Home"><img src="lg-logo.webp" alt="Looking Glass Logo" class="me-3"
-                                loading="lazy"></a>
+                <div class="d-flex justify-content-between align-items-center w-100 gap-2">
+                    <div class="d-flex align-items-center min-w-0">
+                        <a href="./" aria-label="Home"><img src="lg-logo.webp" alt="Looking Glass Logo" width="39" height="36" class="me-3" decoding="async"></a>
                         <span class="header__title">Looking Glass <span class="highlight2">Network Tools</span></span>
                     </div>
                     <div class="contact-info">
-                        <span><i class="fa-solid fa-phone"></i> +62-812-6969-6969</span>
-                        <span>|</span>
-                        <span><i class="fa-solid fa-envelope"></i> <a
+                        <span><i class="fa-solid fa-phone" aria-hidden="true"></i> +62-812-6969-6969</span>
+                        <span aria-hidden="true">|</span>
+                        <span><i class="fa-solid fa-envelope" aria-hidden="true"></i> <a
                                 href="mailto:info@alsyundawy.com">info@alsyundawy.com</a></span>
-                        <span>|</span>
-                        <span><i class="fa-brands fa-whatsapp"></i> +62-812-6969-6969</span>
-                        <span>|</span>
-                        <span><i class="fa-solid fa-globe"></i> <a href="https://www.alsyundawy.com" target="_blank"
-                                rel="noopener">www.alsyundawy.com</a></span>
+                        <span aria-hidden="true">|</span>
+                        <span><i class="fa-brands fa-whatsapp" aria-hidden="true"></i> +62-812-6969-6969</span>
+                        <span aria-hidden="true">|</span>
+                        <span><i class="fa-solid fa-globe" aria-hidden="true"></i> <a href="https://www.alsyundawy.com" target="_blank"
+                                rel="noopener noreferrer">www.alsyundawy.com</a></span>
                     </div>
                     <div class="contact-info-mobile">
-                        <a href="tel:+62-812-6969-6969" aria-label="Phone"><i class="fa-solid fa-phone"></i></a>
-                        <a href="mailto:info@alsyundawy.com" aria-label="Email"><i class="fa-solid fa-envelope"></i></a>
-                        <a href="https://wa.me/628126969696" target="_blank" rel="noopener" aria-label="WhatsApp"><i
-                                class="fa-brands fa-whatsapp"></i></a>
-                        <a href="https://www.alsyundawy.com" target="_blank" rel="noopener" aria-label="Website"><i
-                                class="fa-solid fa-globe"></i></a>
+                        <a href="tel:+62-812-6969-6969" aria-label="Phone"><i class="fa-solid fa-phone" aria-hidden="true"></i></a>
+                        <a href="mailto:info@alsyundawy.com" aria-label="Email"><i class="fa-solid fa-envelope" aria-hidden="true"></i></a>
+                        <a href="https://wa.me/628126969696" target="_blank" rel="noopener noreferrer" aria-label="WhatsApp"><i
+                                class="fa-brands fa-whatsapp" aria-hidden="true"></i></a>
+                        <a href="https://www.alsyundawy.com" target="_blank" rel="noopener noreferrer" aria-label="Website"><i
+                                class="fa-solid fa-globe" aria-hidden="true"></i></a>
                     </div>
                 </div>
             </div>
         </header>
         <section class="site-header" aria-label="Site hero">
             <div class="header-content">
-                <img src="lg-logo.webp" alt="ALSYUNDAWY IT SOLUTION" width="220">
+                <img src="lg-logo.webp" alt="ALSYUNDAWY IT SOLUTION" width="220" height="204" fetchpriority="high" decoding="async">
                 <h1>
                     <?php echo sanitizeOutput($siteName); ?>
                 </h1>
@@ -1869,84 +2086,85 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
                 <div class="container d-flex align-items-center">
                     <ul class="nav-menu flex-grow-1">
                         <li class="nav-item">
-                            <a href="/">
-                                <i class="fa-solid fa-house"></i><span>Home</span>
+                            <a href="./">
+                                <i class="fa-solid fa-house" aria-hidden="true"></i><span>Home</span>
                             </a>
                         </li>
 
                         <li class="nav-item">
-                            <a href="https://wa.me/628126969696" target="_blank" rel="noopener">
-                                <i class="fa-brands fa-whatsapp"></i><span>WhatsApp</span>
+                            <a href="https://wa.me/628126969696" target="_blank" rel="noopener noreferrer">
+                                <i class="fa-brands fa-whatsapp" aria-hidden="true"></i><span>WhatsApp</span>
                             </a>
                         </li>
 
                         <li class="nav-item">
-                            <a href="https://t.me/alsyundawy" target="_blank" rel="noopener">
-                                <i class="fa-brands fa-telegram"></i><span>Telegram</span>
+                            <a href="https://t.me/alsyundawy" target="_blank" rel="noopener noreferrer">
+                                <i class="fa-brands fa-telegram" aria-hidden="true"></i><span>Telegram</span>
                             </a>
                         </li>
 
                         <li class="nav-item">
-                            <a href="https://github.com/alsyundawy" target="_blank" rel="noopener">
-                                <i class="fa-brands fa-github"></i><span>GitHub</span>
+                            <a href="https://github.com/alsyundawy" target="_blank" rel="noopener noreferrer">
+                                <i class="fa-brands fa-github" aria-hidden="true"></i><span>GitHub</span>
                             </a>
                         </li>
 
                         <li class="nav-item">
-                            <a href="https://www.alsyundawy.com" target="_blank" rel="noopener">
-                                <i class="fa-solid fa-globe"></i><span>www.alsyundawy.com</span>
+                            <a href="https://www.alsyundawy.com" target="_blank" rel="noopener noreferrer">
+                                <i class="fa-solid fa-globe" aria-hidden="true"></i><span>www.alsyundawy.com</span>
                             </a>
                         </li>
 
                         <li class="nav-item">
-                            <a href="https://dnschecker.org" target="_blank" rel="noopener">
-                                <i class="fa-solid fa-network-wired"></i><span>DNS Checker</span>
+                            <a href="https://dnschecker.org" target="_blank" rel="noopener noreferrer">
+                                <i class="fa-solid fa-network-wired" aria-hidden="true"></i><span>DNS Checker</span>
                             </a>
                         </li>
 
                         <li class="nav-item">
-                            <a href="https://hetrixtools.com/blacklist-check/" target="_blank" rel="noopener">
-                                <i class="fa-solid fa-shield-halved"></i><span>RBL Checker</span>
+                            <a href="https://hetrixtools.com/blacklist-check/" target="_blank" rel="noopener noreferrer">
+                                <i class="fa-solid fa-shield-halved" aria-hidden="true"></i><span>RBL Checker</span>
                             </a>
                         </li>
 
                         <li class="nav-item">
-                            <a href="https://mxtoolbox.com" target="_blank" rel="noopener">
-                                <i class="fa-solid fa-envelope-circle-check"></i><span>MX Tools</span>
+                            <a href="https://mxtoolbox.com" target="_blank" rel="noopener noreferrer">
+                                <i class="fa-solid fa-envelope-circle-check" aria-hidden="true"></i><span>MX Tools</span>
                             </a>
                         </li>
 
                         <li class="nav-item">
                             <a href="https://check-host.net" target="_blank" rel="noopener noreferrer">
-                                    <i class="fa-solid fa-satellite-dish"></i><span>MULTI PING</span>
+                                <i class="fa-solid fa-satellite-dish" aria-hidden="true"></i><span>MULTI PING</span>
                             </a>
                         </li>
 
                         <li class="nav-item">
                             <a href="mailto:info@alsyundawy.com">
-                                <i class="fa-solid fa-envelope"></i><span>Contact</span>
+                                <i class="fa-solid fa-envelope" aria-hidden="true"></i><span>Contact</span>
                             </a>
                         </li>
                     </ul>
 
                     <div class="nav-item nav-item-theme">
-                        <button id="themeToggle" aria-label="Toggle theme">
-                            <i class="fa-solid fa-moon"></i>
+                        <button type="button" id="themeToggle" aria-label="Toggle dark/light theme" aria-pressed="<?php echo $theme === 'dark' ? 'true' : 'false'; ?>">
+                            <i class="fa-solid fa-moon" aria-hidden="true"></i>
                         </button>
                     </div>
                 </div>
             </nav>
 
-        <main class="main-content container">
+        <main class="main-content container" id="main-content" tabindex="-1">
             <div class="row g-3 mt-2">
                 <div class="col-lg-4 col-md-12 col-12">
                     <div class="info-card">
                         <div class="info-card-body">
-                            <h3 class="info-card-title"><i class="fas fa-server"></i>SERVER INFO</h3>
+                            <h2 class="info-card-title"><i class="fas fa-server" aria-hidden="true"></i>SERVER INFO</h2>
                             <table class="data-table">
                                 <thead><tr class="visually-hidden"><th>Property</th><th>Separator</th><th>Value</th></tr></thead>
+                                <tbody>
                                 <tr>
-                                    <td><i class="fas fa-map-marker-alt"></i>SERVER LOCATION</td>
+                                    <td><i class="fas fa-map-marker-alt" aria-hidden="true"></i>SERVER LOCATION</td>
                                     <td>:</td>
                                     <td>
                                         <?php echo sanitizeOutput($serverLocation); ?>
@@ -1954,7 +2172,7 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
                                 </tr>
                                 <?php if (!empty($ipv4)) : ?>
                                     <tr>
-                                        <td><i class="fas fa-globe"></i>Server IPv4</td>
+                                        <td><i class="fas fa-globe" aria-hidden="true"></i>Server IPv4</td>
                                         <td>:</td>
                                         <td>
                                             <?php echo sanitizeOutput($ipv4); ?>
@@ -1963,47 +2181,50 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
                                 <?php endif; ?>
                                 <?php if (!empty($ipv6)) : ?>
                                     <tr>
-                                        <td><i class="fas fa-network-wired"></i>Server IPv6</td>
+                                        <td><i class="fas fa-network-wired" aria-hidden="true"></i>Server IPv6</td>
                                         <td>:</td>
                                         <td>
                                             <?php echo sanitizeOutput($ipv6); ?>
                                         </td>
                                     </tr>
                                 <?php endif; ?>
+                                </tbody>
                             </table>
                         </div>
                     </div>
                     <div class="info-card">
                         <div class="info-card-body">
-                            <h3 class="info-card-title"><i class="fas fa-network-wired"></i>YOUR IP ADDRESS</h3>
+                            <h2 class="info-card-title"><i class="fas fa-network-wired" aria-hidden="true"></i>YOUR IP ADDRESS</h2>
                             <table class="data-table">
                                 <thead><tr class="visually-hidden"><th>Property</th><th>Separator</th><th>Value</th></tr></thead>
+                                <tbody>
                                 <tr>
-                                    <td><i class="fas fa-desktop"></i>Your IPv4</td>
+                                    <td><i class="fas fa-desktop" aria-hidden="true"></i>Your IPv4</td>
                                     <td>:</td>
                                     <td><span id="clientIPv4">Loading...</span></td>
                                 </tr>
                                 <tr>
-                                    <td><i class="fas fa-laptop"></i>Your IPv6</td>
+                                    <td><i class="fas fa-laptop" aria-hidden="true"></i>Your IPv6</td>
                                     <td>:</td>
                                     <td><span id="clientIPv6">Loading...</span></td>
                                 </tr>
+                                </tbody>
                             </table>
                         </div>
                     </div>
                 </div>
                 <div class="col-lg-4 col-md-12 col-12">
                     <?php if (!empty($iperfport)) : ?>
-                        <div class="info-card" style="height:calc(100% - 1.2rem)">
+                        <div class="info-card info-card--full">
                             <div class="info-card-body">
-                                <h3 class="info-card-title"><i class="fas fa-gauge-high"></i>IPERF TEST</h3>
+                                <h2 class="info-card-title"><i class="fas fa-gauge-high" aria-hidden="true"></i>IPERF TEST</h2>
                                 <?php if (!empty($ipv4)) : ?>
-                                    <h5 style="font-weight:700;margin-top:.8rem;font-size:.85rem">IPv4</h5>
+                                    <h3 class="iperf-subhead">IPv4</h3>
                                     <pre class="iperf-cmd-box">iperf3 -c <?php echo sanitizeOutput($ipv4); ?> -p <?php echo sanitizeOutput($iperfport); ?> -P 4</pre>
                                     <pre class="iperf-cmd-box">iperf3 -c <?php echo sanitizeOutput($ipv4); ?> -p <?php echo sanitizeOutput($iperfport); ?> -P 4 -R</pre>
                                 <?php endif; ?>
                                 <?php if (!empty($ipv6)) : ?>
-                                    <h5 style="font-weight:700;margin-top:.8rem;font-size:.85rem">IPv6</h5>
+                                    <h3 class="iperf-subhead">IPv6</h3>
                                     <pre class="iperf-cmd-box">iperf3 -c <?php echo sanitizeOutput($ipv6); ?> -p <?php echo sanitizeOutput($iperfport); ?> -P 4</pre>
                                     <pre class="iperf-cmd-box">iperf3 -c <?php echo sanitizeOutput($ipv6); ?> -p <?php echo sanitizeOutput($iperfport); ?> -P 4 -R</pre>
                                 <?php endif; ?>
@@ -2012,9 +2233,9 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
                     <?php endif; ?>
                 </div>
                 <div class="col-lg-4 col-md-12 col-12">
-                    <div class="info-card" style="height:calc(100% - 1.2rem)">
+                    <div class="info-card info-card--full">
                         <div class="info-card-body">
-                            <h3 class="info-card-title"><i class="fa-solid fa-download"></i>DOWNLOAD TEST</h3>
+                            <h2 class="info-card-title"><i class="fa-solid fa-download" aria-hidden="true"></i>DOWNLOAD TEST</h2>
                             <?php
                             $dlConfigs = [
                                 ['show' => ($ipv4 !== ''), 'title' => 'IPv4 DOWNLOAD TEST FILE', 'suffix' => ''],
@@ -2023,12 +2244,12 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
                             foreach ($dlConfigs as $config) :
                                 if ($config['show'] && !empty($testFiles)) :
                                     ?>
-                                    <h5 class="download-section-title"><?php echo sanitizeOutput($config['title']); ?></h5>
-                                    <div style="display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin:.4rem 0">
+                                    <h3 class="download-section-title"><?php echo sanitizeOutput($config['title']); ?></h3>
+                                    <div class="dl-btn-group">
                                         <?php
                                         foreach ($testFiles as $val) {
                                             $btnClass = 'btn-dl-' . strtolower(str_replace(' ', '', $val)) . $config['suffix'];
-                                            echo '<a href="?download=' . sanitizeOutput($val) . '" class="btn-download-test ' . $btnClass . '"><i class="fa-solid fa-file-arrow-down"></i> ' . sanitizeOutput($val) . '</a>';
+                                            echo '<a href="?download=' . sanitizeOutput($val) . '" class="btn-download-test ' . $btnClass . '"><i class="fa-solid fa-file-arrow-down" aria-hidden="true"></i> ' . sanitizeOutput($val) . '</a>';
                                         }
                                         ?>
                                     </div>
@@ -2036,13 +2257,13 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
                                 endif;
                             endforeach;
                             ?>
-                            <h5 class="download-section-title">SPEEDTEST & REPOSITORY</h5>
-                            <div style="display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin:.4rem 0">
-                                <a href="https://www.speedtest.net" target="_blank" rel="noopener"
-                                    class="btn-download-test btn-speedtest"><i class="fa-solid fa-gauge-high"></i>
+                            <h3 class="download-section-title">SPEEDTEST &amp; REPOSITORY</h3>
+                            <div class="dl-btn-group">
+                                <a href="https://www.speedtest.net" target="_blank" rel="noopener noreferrer"
+                                    class="btn-download-test btn-speedtest"><i class="fa-solid fa-gauge-high" aria-hidden="true"></i>
                                     SPEEDTEST</a>
-                                <a href="https://mirror.sg.gs" target="_blank" rel="noopener"
-                                    class="btn-download-test btn-repository"><i class="fa-solid fa-book-atlas"></i>
+                                <a href="https://mirror.sg.gs" target="_blank" rel="noopener noreferrer"
+                                    class="btn-download-test btn-repository"><i class="fa-solid fa-book-atlas" aria-hidden="true"></i>
                                     REPOSITORY</a>
                             </div>
                         </div>
@@ -2051,11 +2272,11 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
             </div>
             <div class="row mt-3">
                 <div class="col-12">
-                    <div class="network-test-container">
-                        <h3 class="network-test-title"><i class="fa-solid fa-network-wired"></i> LOOKING GLASS NETWORK
-                            TEST TOOLS</h3>
+                    <div class="network-test-container" id="tools">
+                        <h2 class="network-test-title"><i class="fa-solid fa-network-wired" aria-hidden="true"></i> LOOKING GLASS NETWORK
+                            TEST TOOLS</h2>
                         <div class="test-tabs">
-                            <ul class="nav nav-tabs" id="networkTestTabs">
+                            <ul class="nav nav-tabs" id="networkTestTabs" role="tablist" aria-label="Network diagnostic tools">
                                 <?php
                                 /** @var list<array{id: string, icon: string, label: string, desc: string, active: bool, type?: string, link?: string|null}> */
                                 $tabs = [];
@@ -2121,11 +2342,11 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
                                 foreach ($tabs as $tab) :
                                     ?>
 
-                                    <li class="nav-item">
+                                    <li class="nav-item" role="presentation">
                                         <?php if (isset($tab['link']) && $tab['link'] !== '') : ?>
                                             <a href="<?php echo sanitizeOutput($tab['link']); ?>"
                                                 class="nav-link <?php echo $tab['active'] ? 'active' : ''; ?>">
-                                                <i class="fas <?php echo sanitizeOutput($tab['icon']); ?>"></i>
+                                                <i class="fas <?php echo sanitizeOutput($tab['icon']); ?>" aria-hidden="true"></i>
                                                 <?php echo sanitizeOutput($tab['label']); ?>
                                             </a>
                                         <?php else : ?>
@@ -2134,7 +2355,7 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
                                                 data-bs-target="#<?php echo sanitizeOutput($tab['id']); ?>-panel" type="button" role="tab"
                                                 aria-controls="<?php echo sanitizeOutput($tab['id']); ?>-panel"
                                                 aria-selected="<?php echo $tab['active'] ? 'true' : 'false'; ?>">
-                                                <i class="fas <?php echo sanitizeOutput($tab['icon']); ?>"></i>
+                                                <i class="fas <?php echo sanitizeOutput($tab['icon']); ?>" aria-hidden="true"></i>
                                                 <?php echo sanitizeOutput($tab['label']); ?>
                                             </button>
                                         <?php endif; ?>
@@ -2147,7 +2368,7 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
                                         id="<?php echo sanitizeOutput($tab['id']); ?>-panel" role="tabpanel"
                                         aria-labelledby="<?php echo sanitizeOutput($tab['id']); ?>-tab">
                                         <div class="tab-section-header">
-                                            <h4><i class="fas <?php echo sanitizeOutput($tab['icon']); ?>"></i> <?php echo sanitizeOutput($tab['label']); ?></h4>
+                                            <h3><i class="fas <?php echo sanitizeOutput($tab['icon']); ?>" aria-hidden="true"></i> <?php echo sanitizeOutput($tab['label']); ?></h3>
                                             <p><?php echo sanitizeOutput($tab['desc']); ?></p>
                                         </div>
                                         <?php
@@ -2155,7 +2376,7 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
                                         $submitLabel = $isAjax ? 'Run ' . $tab['label'] : 'Run Test';
                                         ?>
                                         <form class="test-form <?php echo $isAjax ? 'ajax-test-form' : 'network-test-form'; ?>" data-test-type="<?php echo sanitizeOutput($tab['id']); ?>">
-                                            <div class="form-group" style="flex-grow:2">
+                                            <div class="form-group form-group-host">
                                                 <?php if ($isAjax) : ?>
                                                     <label for="<?php echo sanitizeOutput($tab['id']); ?>_host"><?php echo $tab['id'] === 'whois' ? 'Domain or IP Address:' : 'Domain Name:'; ?></label>
                                                     <input type="text" name="host" id="<?php echo sanitizeOutput($tab['id']); ?>_host" list="domain_history_list" placeholder="<?php echo $tab['id'] === 'whois' ? 'Example: 8.8.8.8 or google.com' : 'Example: google.com'; ?>" autocomplete="off" autocapitalize="none" spellcheck="false" required>
@@ -2165,7 +2386,7 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
                                                 <?php endif; ?>
                                             </div>
                                             <?php if (!$isAjax && in_array($tab['id'], ['ping', 'traceroute', 'mtr'], true)) : ?>
-                                                <div class="form-group" style="flex-grow:1">
+                                                <div class="form-group form-group-ipv">
                                                     <label for="<?php echo sanitizeOutput($tab['id']); ?>_ipv">IP Version:</label>
                                                     <select name="ipversion" id="<?php echo sanitizeOutput($tab['id']); ?>_ipv">
                                                         <?php if ($ipv4 !== '') : ?>
@@ -2177,19 +2398,19 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
                                                     </select>
                                                 </div>
                                             <?php endif; ?>
-                                            <div class="form-actions" style="flex-basis:100%;margin-top:.8rem">
+                                            <div class="form-actions form-actions--full">
                                                 <input type="hidden" name="csrf" value="<?php echo sanitizeOutput($csrf_token); ?>">
                                                 <input type="hidden" name="cmd" value="<?php echo sanitizeOutput($tab['id']); ?>">
-                                                <button type="submit" class="action-btn action-btn-primary"><i class="fas fa-play"></i><?php echo sanitizeOutput($submitLabel); ?></button>
-                                                <button type="button" class="action-btn action-btn-reset reset-tab-btn"><i class="fas fa-eraser"></i>Reset</button>
+                                                <button type="submit" class="action-btn action-btn-primary"><i class="fas fa-play" aria-hidden="true"></i><?php echo sanitizeOutput($submitLabel); ?></button>
+                                                <button type="button" class="action-btn action-btn-reset reset-tab-btn"><i class="fas fa-eraser" aria-hidden="true"></i>Reset</button>
                                             </div>
                                         </form>
                                         <div class="output-section" data-output-for="<?php echo sanitizeOutput($tab['id']); ?>">
-                                            <div class="alert-msg alert-error" style="display:none"></div>
+                                            <div class="alert-msg alert-error alert-error--hidden" role="alert"></div>
                                             <?php if ($isAjax) : ?>
-                                                <div class="ajax-result-container" id="<?php echo sanitizeOutput($tab['id']); ?>-result"></div>
+                                                <div class="ajax-result-container" id="<?php echo sanitizeOutput($tab['id']); ?>-result" aria-live="polite"></div>
                                             <?php else : ?>
-                                                <pre class="output-box"></pre>
+                                                <pre class="output-box" aria-live="polite" aria-atomic="false"></pre>
                                             <?php endif; ?>
                                         </div>
                                     </div>
@@ -2204,172 +2425,233 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
             <div class="container">
                 <div class="row">
                     <div class="col-md-6">
-                        <h5><i class="fa-solid fa-network-wired"></i> Looking Glass <span class="highlight">Network
-                                Tools</span></h5>
+                        <h2 class="footer-heading"><i class="fa-solid fa-network-wired" aria-hidden="true"></i> Looking Glass <span class="highlight">Network
+                                Tools</span></h2>
                         <p>Solusi analisis jaringan modern untuk kebutuhan diagnostik dan pemantauan profesional.</p>
                         <p><a class="footer-brand" href="https://www.alsyundawy.com" target="_blank"
-                              rel="noopener">ALSYUNDAWY IT SOLUTION</a> | AS696969 | COPYLEFT © 2022-<?php echo date('Y'); ?>. ALL RIGHTS RESERVED.</p>
-                        <p><a href="https://alsyundawy.com" target="_blank" rel="noopener">DESIGN OLEH HARRY DERTIN
+                              rel="noopener noreferrer">ALSYUNDAWY IT SOLUTION</a> | AS696969 | COPYLEFT © 2022-<?php echo date('Y'); ?>. ALL RIGHTS RESERVED.</p>
+                        <p><a href="https://alsyundawy.com" target="_blank" rel="noopener noreferrer">DESIGN OLEH HARRY DERTIN
                                 SUTISNA ALSYUNDAWY</a></p>
                     </div>
                     <div class="col-md-6 text-md-end">
                         <p>COPYLEFT © 2022-<?php echo date('Y'); ?> ALSYUNDAWY LOOKING GLASS NETWORK TOOLS. HAK CIPTA DILINDUNGI.</p>
                         <p>
                             INFO:
-                            <a href="https://stat.ripe.net/AS696969" target="_blank" rel="noopener">RIPESTAT</a> |
-                            <a href="https://bgp.he.net/AS696969" target="_blank" rel="noopener">HE.NET</a> |
-                            <a href="https://bgp.tools/as/696969" target="_blank" rel="noopener">BGP.Tools</a> |
-                            <a href="https://www.robtex.com/as/AS696969.html" target="_blank" rel="noopener">ROBTEX</a> |
-                            <a href="https://www.peeringdb.com/view.php?asn=696969" target="_blank" rel="noopener">PEERINGDB</a> |
-                            <a href="https://ipinfo.io/AS696969" target="_blank" rel="noopener">IPinfo</a> |
-                            <a href="https://asrank.caida.org/asns/696969" target="_blank" rel="noopener">ASRank</a>
+                            <a href="https://stat.ripe.net/AS696969" target="_blank" rel="noopener noreferrer">RIPESTAT</a> |
+                            <a href="https://bgp.he.net/AS696969" target="_blank" rel="noopener noreferrer">HE.NET</a> |
+                            <a href="https://bgp.tools/as/696969" target="_blank" rel="noopener noreferrer">BGP.Tools</a> |
+                            <a href="https://www.robtex.com/as/AS696969.html" target="_blank" rel="noopener noreferrer">ROBTEX</a> |
+                            <a href="https://www.peeringdb.com/view.php?asn=696969" target="_blank" rel="noopener noreferrer">PEERINGDB</a> |
+                            <a href="https://ipinfo.io/AS696969" target="_blank" rel="noopener noreferrer">IPinfo</a> |
+                            <a href="https://asrank.caida.org/asns/696969" target="_blank" rel="noopener noreferrer">ASRank</a>
                         </p>
                         <div class="social-links">
-                            <a href="https://github.com/alsyundawy" target="_blank" rel="noopener"
-                                aria-label="GitHub"><i class="fa-brands fa-github"></i></a>
-                            <a href="https://linkedin.com/in/alsyundawy" target="_blank" rel="noopener"
-                                aria-label="LinkedIn"><i class="fa-brands fa-linkedin"></i></a>
-                            <a href="https://twitter.com/alsyundawy" target="_blank" rel="noopener"
-                                aria-label="Twitter"><i class="fa-brands fa-x-twitter"></i></a>
-                            <a href="https://facebook.com/alsyundawy" target="_blank" rel="noopener"
-                                aria-label="Facebook"><i class="fa-brands fa-facebook"></i></a>
-                            <a href="https://instagram.com/harry.ds.alsyundawy" target="_blank" rel="noopener"
-                                aria-label="Instagram"><i class="fa-brands fa-instagram"></i></a>
-                            <a href="https://youtube.com/alsyundawy" target="_blank" rel="noopener"
-                                aria-label="YouTube"><i class="fa-brands fa-youtube"></i></a>
-                            <a href="https://tiktok.com/alsyundawy" target="_blank" rel="noopener"
-                                aria-label="TikTok"><i class="fa-brands fa-tiktok"></i></a>
-                            <a href="https://threads.net/alsyundawy" target="_blank" rel="noopener"
-                                aria-label="Threads"><i class="fa-brands fa-threads"></i></a>
-                            <a href="https://discord.gg/alsyundawy" target="_blank" rel="noopener"
-                                aria-label="Discord"><i class="fa-brands fa-discord"></i></a>
-                            <a href="https://t.me/alsyundawy" target="_blank" rel="noopener"
-                                aria-label="Telegram"><i class="fa-brands fa-telegram"></i></a>
-                            <a href="https://wa.me/628126969696" target="_blank" rel="noopener"
-                                aria-label="WhatsApp"><i class="fa-brands fa-whatsapp"></i></a>
+                            <a href="https://github.com/alsyundawy" target="_blank" rel="noopener noreferrer"
+                                aria-label="GitHub"><i class="fa-brands fa-github" aria-hidden="true"></i></a>
+                            <a href="https://linkedin.com/in/alsyundawy" target="_blank" rel="noopener noreferrer"
+                                aria-label="LinkedIn"><i class="fa-brands fa-linkedin" aria-hidden="true"></i></a>
+                            <a href="https://twitter.com/alsyundawy" target="_blank" rel="noopener noreferrer"
+                                aria-label="Twitter"><i class="fa-brands fa-x-twitter" aria-hidden="true"></i></a>
+                            <a href="https://facebook.com/alsyundawy" target="_blank" rel="noopener noreferrer"
+                                aria-label="Facebook"><i class="fa-brands fa-facebook" aria-hidden="true"></i></a>
+                            <a href="https://instagram.com/harry.ds.alsyundawy" target="_blank" rel="noopener noreferrer"
+                                aria-label="Instagram"><i class="fa-brands fa-instagram" aria-hidden="true"></i></a>
+                            <a href="https://youtube.com/alsyundawy" target="_blank" rel="noopener noreferrer"
+                                aria-label="YouTube"><i class="fa-brands fa-youtube" aria-hidden="true"></i></a>
+                            <a href="https://tiktok.com/alsyundawy" target="_blank" rel="noopener noreferrer"
+                                aria-label="TikTok"><i class="fa-brands fa-tiktok" aria-hidden="true"></i></a>
+                            <a href="https://threads.net/alsyundawy" target="_blank" rel="noopener noreferrer"
+                                aria-label="Threads"><i class="fa-brands fa-threads" aria-hidden="true"></i></a>
+                            <a href="https://discord.gg/alsyundawy" target="_blank" rel="noopener noreferrer"
+                                aria-label="Discord"><i class="fa-brands fa-discord" aria-hidden="true"></i></a>
+                            <a href="https://t.me/alsyundawy" target="_blank" rel="noopener noreferrer"
+                                aria-label="Telegram"><i class="fa-brands fa-telegram" aria-hidden="true"></i></a>
+                            <a href="https://wa.me/628126969696" target="_blank" rel="noopener noreferrer"
+                                aria-label="WhatsApp"><i class="fa-brands fa-whatsapp" aria-hidden="true"></i></a>
                         </div>
                     </div>
                 </div>
             </div>
         </footer>
     </div>
-    <button id="scrollToTop" class="scroll-top-btn" aria-label="Scroll to top"><i class="fa-solid fa-circle-arrow-up"></i></button>
-    <script src="https://cdn.jsdelivr.net/npm/jquery@3.7.1/dist/jquery.min.js" integrity="sha384-1H217gwSVyLSIfaLxHbE7dRb3v4mYCKbpQvzx0cegeju1MVsGrX5xXxAvs/HgeFs" crossorigin="anonymous"></script>
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js" integrity="sha384-FKyoEForCGlyvwx9Hj09JcYn3nv7wiPVlz7YYwJrWVcXK/BmnVDxM+D2scQbITxI" crossorigin="anonymous"></script>
-    <script>
+    <button type="button" id="scrollToTop" class="scroll-top-btn" aria-label="Scroll to top"><i class="fa-solid fa-circle-arrow-up" aria-hidden="true"></i></button>
+    <script src="https://cdn.jsdelivr.net/npm/jquery@3.7.1/dist/jquery.min.js" integrity="sha384-1H217gwSVyLSIfaLxHbE7dRb3v4mYCKbpQvzx0cegeju1MVsGrX5xXxAvs/HgeFs" crossorigin="anonymous" nonce="<?php echo sanitizeOutput($cspNonce); ?>"></script>
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js" integrity="sha384-FKyoEForCGlyvwx9Hj09JcYn3nv7wiPVlz7YYwJrWVcXK/BmnVDxM+D2scQbITxI" crossorigin="anonymous" nonce="<?php echo sanitizeOutput($cspNonce); ?>"></script>
+    <script nonce="<?php echo sanitizeOutput($cspNonce); ?>">
     (function () {
-        const t = document.documentElement,
-            e = document.getElementById("themeToggle"),
-            s = e ? e.querySelector("i") : null,
-            a = document.getElementById("scrollToTop"),
-            o = document.getElementById("progressLoader"),
-            n = () => {
-                const isDark = "dark" === t.getAttribute("data-theme");
-                if (s) {
-                    s.classList.toggle("fa-sun", isDark);
-                    s.classList.toggle("fa-moon", !isDark);
+        const rootEl = document.documentElement,
+            themeBtn = document.getElementById("themeToggle"),
+            themeIcon = themeBtn ? themeBtn.querySelector("i") : null,
+            scrollBtn = document.getElementById("scrollToTop"),
+            loaderEl = document.getElementById("progressLoader"),
+            syncThemeUi = () => {
+                const isDark = "dark" === rootEl.getAttribute("data-theme");
+                if (themeIcon) {
+                    themeIcon.classList.toggle("fa-sun", isDark);
+                    themeIcon.classList.toggle("fa-moon", !isDark);
                 }
+                if (themeBtn) {
+                    themeBtn.setAttribute("aria-pressed", isDark ? "true" : "false");
+                }
+            },
+            showInlineError = ($outSec, message) => {
+                $outSec.find(".alert-error").text(message).show();
+                $outSec.addClass("show");
+            },
+            readErrorMessage = async res => {
+                const raw = await res.text();
+                try {
+                    const parsed = JSON.parse(raw);
+                    if (parsed && typeof parsed.error === "string" && parsed.error.trim() !== "") {
+                        return parsed.error;
+                    }
+                } catch (err) {
+                    /* plain text fallback */
+                }
+                return raw || ("HTTP " + res.status);
             };
 
-        if (e) {
-            e.addEventListener("click", () => {
-                const nextTheme = "dark" === t.getAttribute("data-theme") ? "light" : "dark";
-                t.setAttribute("data-theme", nextTheme);
-                localStorage.setItem("theme", nextTheme);
+        if (themeBtn) {
+            themeBtn.addEventListener("click", () => {
+                const nextTheme = "dark" === rootEl.getAttribute("data-theme") ? "light" : "dark";
+                rootEl.setAttribute("data-theme", nextTheme);
+                try {
+                    localStorage.setItem("theme", nextTheme);
+                } catch (err) {
+                    /* storage unavailable */
+                }
                 document.cookie = `theme=${nextTheme};path=/;max-age=31536000;samesite=strict${"https:" === location.protocol ? ";secure" : ""}`;
-                n();
+                syncThemeUi();
             });
         }
 
         window.addEventListener("scroll", () => {
-            if (a) a.style.display = window.scrollY > 300 ? "block" : "none";
-        });
+            if (scrollBtn) scrollBtn.style.display = window.scrollY > 300 ? "block" : "none";
+        }, { passive: true });
 
-        if (a) {
-            a.addEventListener("click", evt => {
+        if (scrollBtn) {
+            scrollBtn.addEventListener("click", evt => {
                 evt.preventDefault();
                 window.scrollTo({ top: 0, behavior: "smooth" });
             });
         }
 
-        n();
+        syncThemeUi();
 
-        const r = async (id, url, fallback) => {
+        const fetchWithTimeout = (url, ms) => {
+            if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
+                return fetch(url, { signal: AbortSignal.timeout(ms) });
+            }
+            const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+            const timer = controller ? setTimeout(() => controller.abort(), ms) : null;
+            return fetch(url, controller ? { signal: controller.signal } : undefined).finally(() => {
+                if (timer !== null) clearTimeout(timer);
+            });
+        };
+
+        const resolveClientIp = async (id, url, fallback) => {
+            const el = document.getElementById(id);
             try {
-                const res = await fetch(url, { signal: AbortSignal.timeout(4000) });
+                const res = await fetchWithTimeout(url, 4000);
                 if (!res.ok) throw new Error("Network error");
                 const data = await res.json();
-                const el = document.getElementById(id);
-                if (el) el.textContent = data.ip;
+                if (el) el.textContent = (data && typeof data.ip === "string" && data.ip.trim() !== "") ? data.ip.trim() : fallback;
             } catch (err) {
-                const el = document.getElementById(id);
                 if (el) el.textContent = fallback;
             }
         };
 
         Promise.allSettled([
-            r("clientIPv4", "https://api.ipify.org?format=json", "N/A"),
-            r("clientIPv6", "https://api6.ipify.org?format=json", "N/A")
+            resolveClientIp("clientIPv4", "https://api.ipify.org?format=json", "N/A"),
+            resolveClientIp("clientIPv6", "https://api6.ipify.org?format=json", "N/A")
         ]);
 
         $(".network-test-form").on("submit", async function (evt) {
             evt.preventDefault();
-            const $form = $(this), hostVal = $form.find("input[name=host]").val().trim();
-            if (!hostVal) return alert("Host or IP address required"), void $form.find("input[name=host]").focus();
-            let cmdVal = $form.find("input[name=cmd]").val();
+            const $form = $(this),
+                $hostInput = $form.find("input[name=host]"),
+                hostVal = String($hostInput.val() || "").trim(),
+                $outSec = $form.closest(".tab-pane").find(".output-section"),
+                $outBox = $outSec.find(".output-box");
+            if (!hostVal) {
+                showInlineError($outSec, "Host or IP address is required.");
+                $hostInput.trigger("focus");
+                return;
+            }
+            let cmdVal = String($form.find("input[name=cmd]").val() || "");
             const ipVer = $form.find("select[name=ipversion]");
             if (ipVer.length && "6" === ipVer.val()) cmdVal += "6";
-            const $outSec = $form.closest(".tab-pane").find(".output-section"), $outBox = $outSec.find(".output-box");
             $outSec.removeClass("show");
-            $outSec.find(".alert-error").hide();
+            $outSec.find(".alert-error").hide().text("");
             $outBox.text("Running command...");
-            if (o) o.classList.add("active");
+            if (loaderEl) loaderEl.classList.add("active");
             const isStreamCmd = ["ping", "ping6", "traceroute", "traceroute6", "mtr", "mtr6"].includes(cmdVal);
             try {
                 const fd = new window.FormData();
                 fd.append("host", hostVal);
                 fd.append("cmd", cmdVal);
-                fd.append("csrf", $form.find("input[name=csrf]").val());
+                fd.append("csrf", String($form.find("input[name=csrf]").val() || ""));
                 const res = await fetch(window.location.pathname, { method: "POST", headers: { "X-Requested-With": "XMLHttpRequest" }, body: fd });
-                if (o) o.classList.remove("active");
+                if (loaderEl) loaderEl.classList.remove("active");
                 if (403 === res.status) {
-                    const text = await res.text();
-                    return alert(text), void location.reload();
+                    const errText = await readErrorMessage(res);
+                    $outBox.text("");
+                    showInlineError($outSec, errText);
+                    return;
                 }
-                if ($outSec.addClass("show"), $outBox.text(""), isStreamCmd) {
-                    const reader = res.body.getReader(), decoder = new window.TextDecoder();
-                    for (; ;) {
+                if (!res.ok) {
+                    const errText = await readErrorMessage(res);
+                    $outBox.text("");
+                    showInlineError($outSec, errText);
+                    return;
+                }
+                $outSec.addClass("show");
+                $outBox.text("");
+                $("html,body").animate({ scrollTop: Math.max(0, $outSec.offset().top - 80) }, 250);
+                if (isStreamCmd && res.body && typeof res.body.getReader === "function") {
+                    const reader = res.body.getReader(),
+                        decoder = new window.TextDecoder(),
+                        boxDom = $outBox[0];
+                    while (true) {
                         const { done, value } = await reader.read();
                         if (done) break;
                         const textChunk = decoder.decode(value, { stream: true });
-                        $outBox.append(document.createTextNode(textChunk));
-                        $("html,body").animate({ scrollTop: $outSec.offset().top - 80 }, 0);
+                        if (textChunk) {
+                            boxDom.appendChild(document.createTextNode(textChunk));
+                            boxDom.scrollTop = boxDom.scrollHeight;
+                        }
+                    }
+                    const tailChunk = decoder.decode();
+                    if (tailChunk) {
+                        boxDom.appendChild(document.createTextNode(tailChunk));
+                        boxDom.scrollTop = boxDom.scrollHeight;
                     }
                 } else {
                     const text = await res.text();
                     $outBox.text(text);
-                    $("html,body").animate({ scrollTop: $outSec.offset().top - 80 }, 400);
                 }
             } catch (err) {
-                if (o) o.classList.remove("active");
-                const errText = `Error: ${err.message || "Unknown error"}`;
-                $outSec.find(".alert-error").text(errText).show();
-                $outSec.addClass("show");
+                if (loaderEl) loaderEl.classList.remove("active");
+                $outBox.text("");
+                showInlineError($outSec, `Error: ${(err && err.message) ? err.message : "Unknown error"}`);
             }
         });
 
         $(document).on("click", ".whois-raw-toggle", function () {
-            $(this).next(".whois-raw-box").toggleClass("show");
-            $(this).find("i.fa-chevron-down, i.fa-chevron-up").toggleClass("fa-chevron-down fa-chevron-up");
+            const $btn = $(this),
+                $rawBox = $btn.next(".whois-raw-box");
+            $rawBox.toggleClass("show");
+            $btn.attr("aria-expanded", $rawBox.hasClass("show") ? "true" : "false");
+            $btn.find("i.fa-chevron-down, i.fa-chevron-up").toggleClass("fa-chevron-down fa-chevron-up");
         });
 
         $(".reset-tab-btn").on("click", function () {
             const $pane = $(this).closest(".tab-pane");
             $pane.find("form")[0].reset();
             $pane.find(".output-section").removeClass("show");
-            $pane.find(".alert-error").hide();
+            $pane.find(".alert-error").hide().text("");
             $pane.find(".output-box").text("");
-            $pane.find(".ajax-result-container").html("");
+            $pane.find(".ajax-result-container").empty();
         });
     })();
 
@@ -2383,21 +2665,42 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
                 .replace(/"/g, "&quot;")
                 .replace(/'/g, "&#39;");
         };
+        const safeFaIcon = name => (typeof name === "string" && /^fa-[a-z0-9-]+$/.test(name)) ? name : "fa-circle-info";
+        const safeClassToken = name => String(name || "").toLowerCase().replace(/[^a-z0-9-]/g, "");
         const recordIcons = { A: "fa-globe", AAAA: "fa-network-wired", NS: "fa-server", MX: "fa-envelope", SOA: "fa-database", TXT: "fa-file-lines" };
         const loader = document.getElementById("progressLoader");
+        const readAjaxError = async res => {
+            const raw = await res.text();
+            try {
+                const parsed = JSON.parse(raw);
+                if (parsed && typeof parsed.error === "string" && parsed.error.trim() !== "") {
+                    return parsed.error;
+                }
+            } catch (err) {
+                /* plain text fallback */
+            }
+            return raw || "Error occurred";
+        };
 
         $(".ajax-test-form").on("submit", async function (evt) {
             evt.preventDefault();
-            const $form = $(this), hostVal = $form.find("input[name=host]").val().trim();
-            if (!hostVal) return alert("Host or domain required"), void $form.find("input[name=host]").focus();
-            const cmdVal = $form.find("input[name=cmd]").val(),
-                csrfVal = $form.find("input[name=csrf]").val(),
+            const $form = $(this),
+                $hostInput = $form.find("input[name=host]"),
+                hostVal = String($hostInput.val() || "").trim(),
+                cmdVal = String($form.find("input[name=cmd]").val() || ""),
+                csrfVal = String($form.find("input[name=csrf]").val() || ""),
                 $pane = $form.closest(".tab-pane"),
                 $outSec = $pane.find(".output-section"),
                 $resContainer = $pane.find(".ajax-result-container");
+            if (!hostVal) {
+                $outSec.find(".alert-error").text("Host or domain is required.").show();
+                $outSec.addClass("show");
+                $hostInput.trigger("focus");
+                return;
+            }
             $outSec.removeClass("show");
-            $outSec.find(".alert-error").hide();
-            $resContainer.html('<div style="text-align:center;padding:2rem;color:var(--text-secondary)"><i class="fas fa-spinner fa-spin" style="font-size:1.5rem;margin-bottom:.5rem;display:block"></i>Memproses ' + escapeHtml("whois" === cmdVal ? "WHOIS" : "DNS") + " lookup untuk <strong>" + escapeHtml(hostVal) + "</strong>...</div>");
+            $outSec.find(".alert-error").hide().text("");
+            $resContainer.html('<div class="loading-state" role="status"><i class="fas fa-spinner fa-spin" aria-hidden="true"></i>Memproses ' + escapeHtml("whois" === cmdVal ? "WHOIS" : "DNS") + " lookup untuk <strong>" + escapeHtml(hostVal) + "</strong>...</div>");
             $outSec.addClass("show");
             if (loader) loader.classList.add("active");
             try {
@@ -2407,61 +2710,74 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
                 fd.append("csrf", csrfVal);
                 const res = await fetch(window.location.pathname, { method: "POST", headers: { "X-Requested-With": "XMLHttpRequest" }, body: fd });
                 if (loader) loader.classList.remove("active");
-                if (403 === res.status) return alert(await res.text()), void location.reload();
-                if (!res.ok) return $outSec.find(".alert-error").text(await res.text() || "Error occurred").show(), void $resContainer.html("");
+                if (!res.ok) {
+                    $outSec.find(".alert-error").text(await readAjaxError(res)).show();
+                    $resContainer.empty();
+                    return;
+                }
                 const data = await res.json();
                 if ("whois" === cmdVal) {
                     (function (whoisData, container) {
                         let html = "";
                         if (whoisData.error) {
-                            html = '<div class="alert-msg alert-error">' + escapeHtml(whoisData.error) + "</div>";
+                            html = '<div class="alert-msg alert-error" role="alert">' + escapeHtml(whoisData.error) + "</div>";
                         } else if (whoisData.parsed && whoisData.parsed.length) {
-                            html += '<div class="whois-result-card"><div class="whois-result-header"><i class="fas fa-circle-info"></i> Informasi WHOIS untuk ' + escapeHtml(whoisData.host) + '</div><table class="whois-result-table"><tbody>';
+                            html += '<div class="whois-result-card"><div class="whois-result-header"><i class="fas fa-circle-info" aria-hidden="true"></i> Informasi WHOIS untuk ' + escapeHtml(whoisData.host) + '</div><table class="whois-result-table"><tbody>';
                             whoisData.parsed.forEach(function (item) {
-                                html += '<tr><td><i class="fas ' + escapeHtml(item.icon) + '"></i> ' + escapeHtml(item.key) + '<span class="whois-info-tip"><i class="fas fa-question-circle"></i> ' + escapeHtml(item.info) + '</span></td><td>' + escapeHtml(item.value) + '</td></tr>';
+                                html += '<tr><td><i class="fas ' + safeFaIcon(item.icon) + '" aria-hidden="true"></i> ' + escapeHtml(item.key) + '<span class="whois-info-tip"><i class="fas fa-question-circle" aria-hidden="true"></i> ' + escapeHtml(item.info) + '</span></td><td>' + escapeHtml(item.value) + '</td></tr>';
                             });
-                            html += '</tbody></table><button type="button" class="whois-raw-toggle"><i class="fas fa-code"></i> Raw WHOIS Data <i class="fas fa-chevron-down"></i></button><pre class="whois-raw-box">' + escapeHtml(whoisData.raw || "") + '</pre></div>';
+                            html += '</tbody></table><button type="button" class="whois-raw-toggle" aria-expanded="false"><i class="fas fa-code" aria-hidden="true"></i> Raw WHOIS Data <i class="fas fa-chevron-down" aria-hidden="true"></i></button><pre class="whois-raw-box">' + escapeHtml(whoisData.raw || "") + '</pre></div>';
                         } else {
-                            html += '<div class="whois-result-card"><div class="whois-result-header"><i class="fas fa-circle-info"></i> Raw WHOIS untuk ' + escapeHtml(whoisData.host) + '</div><pre class="whois-raw-box show">' + escapeHtml(whoisData.raw || "No data returned.") + '</pre></div>';
+                            html += '<div class="whois-result-card"><div class="whois-result-header"><i class="fas fa-circle-info" aria-hidden="true"></i> Raw WHOIS untuk ' + escapeHtml(whoisData.host) + '</div><pre class="whois-raw-box show">' + escapeHtml(whoisData.raw || "No data returned.") + '</pre></div>';
                         }
                         container.innerHTML = html;
                     })(data, $resContainer[0]);
                 } else if ("dnslookup" === cmdVal) {
                     (function (dnsData, container) {
                         let html = "";
-                        if (dnsData.error) return void (container.innerHTML = '<div class="alert-msg alert-error">' + escapeHtml(dnsData.error) + '</div>');
+                        if (dnsData.error) {
+                            container.innerHTML = '<div class="alert-msg alert-error" role="alert">' + escapeHtml(dnsData.error) + "</div>";
+                            return;
+                        }
                         const records = dnsData.records || {};
-                        let summary = [];
+                        const errors = dnsData.errors || {};
+                        const summary = [];
                         ["A", "AAAA", "NS", "MX", "SOA", "TXT"].forEach(function (type) {
-                            const icon = recordIcons[type] || "fa-question", list = records[type] || [], count = list.length;
+                            const icon = safeFaIcon(recordIcons[type] || "fa-question"),
+                                list = Array.isArray(records[type]) ? records[type] : [],
+                                count = list.length,
+                                typeErr = typeof errors[type] === "string" ? errors[type].trim() : "";
                             summary.push({ type: type, count: count });
-                            const headerClass = "dns-header-" + type.toLowerCase();
-                            html += '<div class="dns-result-card"><div class="dns-type-header ' + headerClass + '"><i class="fas ' + icon + '"></i> ' + type + ' Records <span class="dns-type-badge">' + count + " record" + (1 !== count ? "s" : "") + '</span></div>';
-                            if (count > 0) {
-                                html += '<div class="dns-table-wrapper"><table class="dns-record-table"><thead><tr><th><i class="fas fa-hashtag"></i> Name</th><th><i class="fas fa-clock"></i> TTL</th><th><i class="fas fa-tag"></i> Type</th><th><i class="fas fa-align-left"></i> Value</th></tr></thead><tbody>';
-                                list.forEach(function (rec) {
-                                    const badgeClass = "dns-badge-" + rec.type.toLowerCase();
-                                    html += '<tr><td>' + escapeHtml(rec.name) + '</td><td>' + escapeHtml(rec.ttl) + '</td><td><span class="dns-badge ' + badgeClass + '">' + escapeHtml(rec.type) + '</span></td><td>' + escapeHtml(rec.value) + '</td></tr>';
-                                });
-                                html += '</tbody></table></div>';
-                            } else {
-                                html += '<div class="dns-no-records"><i class="fas fa-info-circle"></i> Tidak ada record ' + type + ' yang ditemukan</div>';
+                            const headerClass = "dns-header-" + safeClassToken(type);
+                            html += '<div class="dns-result-card"><div class="dns-type-header ' + headerClass + '"><i class="fas ' + icon + '" aria-hidden="true"></i> ' + type + ' Records <span class="dns-type-badge">' + count + " record" + (1 !== count ? "s" : "") + "</span></div>";
+                            if (typeErr !== "") {
+                                html += '<div class="dns-error-banner" role="alert"><i class="fas fa-triangle-exclamation" aria-hidden="true"></i> ' + escapeHtml(typeErr) + "</div>";
                             }
-                            html += '</div>';
+                            if (count > 0) {
+                                html += '<div class="dns-table-wrapper"><table class="dns-record-table"><thead><tr><th><i class="fas fa-hashtag" aria-hidden="true"></i> Name</th><th><i class="fas fa-clock" aria-hidden="true"></i> TTL</th><th><i class="fas fa-tag" aria-hidden="true"></i> Type</th><th><i class="fas fa-align-left" aria-hidden="true"></i> Value</th></tr></thead><tbody>';
+                                list.forEach(function (rec) {
+                                    const badgeClass = "dns-badge-" + safeClassToken(rec.type);
+                                    html += "<tr><td>" + escapeHtml(rec.name) + "</td><td>" + escapeHtml(rec.ttl) + '</td><td><span class="dns-badge ' + badgeClass + '">' + escapeHtml(rec.type) + "</span></td><td>" + escapeHtml(rec.value) + "</td></tr>";
+                                });
+                                html += "</tbody></table></div>";
+                            } else if (typeErr === "") {
+                                html += '<div class="dns-no-records"><i class="fas fa-info-circle" aria-hidden="true"></i> Tidak ada record ' + type + " yang ditemukan</div>";
+                            }
+                            html += "</div>";
                         });
                         html += '<div class="dns-summary-bar">';
                         summary.forEach(function (s) {
-                            html += '<span class="dns-summary-badge ' + (s.count > 0 ? "has-records" : "no-records") + '"><i class="fas ' + (recordIcons[s.type] || "fa-question") + '"></i> ' + s.type + ": " + s.count + '</span>';
+                            html += '<span class="dns-summary-badge ' + (s.count > 0 ? "has-records" : "no-records") + '"><i class="fas ' + safeFaIcon(recordIcons[s.type] || "fa-question") + '" aria-hidden="true"></i> ' + s.type + ": " + s.count + "</span>";
                         });
-                        html += '</div>';
+                        html += "</div>";
                         container.innerHTML = html;
                     })(data, $resContainer[0]);
                 }
-                $("html,body").animate({ scrollTop: $outSec.offset().top - 80 }, 400);
+                $("html,body").animate({ scrollTop: Math.max(0, $outSec.offset().top - 80) }, 300);
             } catch (err) {
                 if (loader) loader.classList.remove("active");
-                $outSec.find(".alert-error").text("Error: " + (err.message || "Unknown error")).show();
-                $resContainer.html("");
+                $outSec.find(".alert-error").text("Error: " + ((err && err.message) ? err.message : "Unknown error")).show();
+                $resContainer.empty();
             }
         });
     })();

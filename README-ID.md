@@ -6,11 +6,11 @@
 
 # Alsyundawy PHP Looking Glass
 
-[![Versi](https://img.shields.io/badge/versi-1.1.3-brightgreen.svg)](https://github.com/alsyundawy/php-looking-glass/releases)
+[![Versi](https://img.shields.io/badge/versi-1.1.4-brightgreen.svg)](https://github.com/alsyundawy/php-looking-glass/releases)
 ![PHP](https://img.shields.io/badge/php-%3E%3D8.1-777bb4.svg)
 [![Rilis Terbaru](https://img.shields.io/github/v/release/alsyundawy/php-looking-glass)](https://github.com/alsyundawy/php-looking-glass/releases)
 [![Status Pemeliharaan](https://img.shields.io/maintenance/yes/9999)](https://github.com/alsyundawy/php-looking-glass/)
-[![Lisensi](https://img.shields.io/github/license/alsyundawy/php-looking-glass)](https://github.com/alsyundawy/php-looking-glass/blob/master/LICENSE)
+[![Lisensi](https://img.shields.io/github/license/alsyundawy/php-looking-glass)](https://github.com/alsyundawy/php-looking-glass/blob/main/LICENSE)
 [![GitHub Issues](https://img.shields.io/github/issues/alsyundawy/php-looking-glass)](https://github.com/alsyundawy/php-looking-glass/issues)
 [![GitHub Pull Requests](https://img.shields.io/github/issues-pr/alsyundawy/php-looking-glass)](https://github.com/alsyundawy/php-looking-glass/pulls)
 [![Donasi via PayPal](https://img.shields.io/badge/PayPal-donate-orange)](https://www.paypal.me/alsyundawy)
@@ -31,14 +31,14 @@
 
 **Sebuah alat Looking Glass PHP yang profesional, ringan, dan terdiri dari satu file, dirancang untuk diagnostik jaringan. Sepenuhnya kompatibel dengan IPv4 dan IPv6, dilengkapi antarmuka modern yang responsif (Mode Gelap/Terang) serta memanfaatkan utilitas sistem standar.**
 
-> 📦 **[`GitHub Releases (v1.1.3)`](https://github.com/alsyundawy/php-looking-glass/releases/tag/1.1.3)** &nbsp;|&nbsp;
-> 📘 **[`DocNote (Audit 14-Pilar)`](DOCNOTE.md)** &nbsp;|&nbsp;
+> 📦 **[`GitHub Releases (v1.1.4)`](https://github.com/alsyundawy/php-looking-glass/releases/tag/1.1.4)** &nbsp;|&nbsp;
+> 📘 **[`DocNote (Audit 30-Pilar)`](DOCNOTE.md)** &nbsp;|&nbsp;
 > 📜 **[`Changelog`](CHANGELOG.md)** &nbsp;|&nbsp;
 > 🔒 **[`Kebijakan Keamanan`](SECURITY.md)**
 
 ### Tampilan Antarmuka
 
-#### Versi 1.1.3 (Terbaru)
+#### Versi 1.1.4 (Terbaru)
 
 ![looking-glass](php-looking-glass-v1.0.9.png)
 
@@ -58,7 +58,7 @@
 
 ## Persyaratan
 
-- **PHP**: Versi 8.1 atau lebih tinggi.
+- **PHP**: Versi 8.1 atau lebih tinggi (sangat disarankan runtime ter-patch **8.2.35+ / 8.3.36+ / 8.4.27+ / 8.5.12+** untuk mitigasi PHP2Shell CVE-2026-109618 & CVE-2026-109619).
 - **Ekstensi PHP**: `filter` dan `json` (wajib), `mbstring` (direkomendasikan untuk operasi string multibyte).
 - **Fungsi PHP**: Fungsi-fungsi berikut tidak boleh dinonaktifkan pada `disable_functions` di `php.ini`:
   - `proc_open`, `proc_get_status`, `proc_close`, `proc_terminate`
@@ -94,7 +94,13 @@ sudo dnf install php-cli php-fpm php-json php-common php-mbstring php-xml iputil
 
 ### 2. Pemasangan
 
-Cukup unduh file `ALSYUNDAWY-LG-GITHUB-2026.php`, ubah nama menjadi `index.php`, lalu unggah ke direktori publik web server Anda (misalnya `/var/www/html/lg/`).
+Unduh [`lg-github-1.1.4.php`](lg-github-1.1.4.php) (salinan rilis identik byte-for-byte dari `index.php`), ubah nama menjadi `index.php`, lalu unggah ke direktori publik web server Anda (misalnya `/var/www/html/lg/`) bersama `lg-logo.webp`, `hero-lg.webp`, favicon, `site.webmanifest`, serta halaman error (`400.html`–`504.html`).
+
+Untuk pengembangan lokal (FlyEnv / virtual host), salin `.env.example` menjadi `.env` (di-gitignore) dan arahkan `APP_URL` / `LOCALHOST_URL` ke `https://alsyundawy.test`. Alternatifnya, jalankan pratinjau lokal dengan server bawaan PHP:
+
+```bash
+php -S 127.0.0.1:8080 index.php
+```
 
 ### 3. Konfigurasi Web Server
 
@@ -142,12 +148,12 @@ server {
     # =========================================================================
     error_page 400 /400.html;
     error_page 401 /401.html;
-    error_page 402 /402.html;
     error_page 403 /403.html;
     error_page 404 /404.html;
     error_page 500 /500.html;
     error_page 502 /502.html;
     error_page 503 /503.html;
+    error_page 504 /504.html;
 
     # =========================================================================
     # KOMPRESI GZIP
@@ -202,8 +208,8 @@ server {
 
     location ~ \.php$ {
         include snippets/fastcgi-php.conf;
-        # Sesuaikan path socket dengan versi PHP Anda (misal: php8.1-fpm.sock)
-        fastcgi_pass unix:/run/php/php8.1-fpm.sock;
+        # Sesuaikan path socket dengan versi PHP Anda (misal: php8.4-fpm.sock atau php8.5-fpm.sock)
+        fastcgi_pass unix:/run/php/php8.4-fpm.sock;
         fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
         include fastcgi_params;
     }
@@ -255,12 +261,12 @@ Pastikan `mod_rewrite`, `mod_deflate`, `mod_headers`, dan `mod_http2` sudah diak
     # =========================================================================
     ErrorDocument 400 /400.html
     ErrorDocument 401 /401.html
-    ErrorDocument 402 /402.html
     ErrorDocument 403 /403.html
     ErrorDocument 404 /404.html
     ErrorDocument 500 /500.html
     ErrorDocument 502 /502.html
     ErrorDocument 503 /503.html
+    ErrorDocument 504 /504.html
 
     # =========================================================================
     # HEADER
@@ -349,6 +355,20 @@ memory_limit = 256M
 ; Nonaktifkan output buffering untuk hasil real-time (opsional tapi disarankan)
 output_buffering = Off
 zlib.output_compression = Off
+
+; Pengerasan keamanan (OWASP A02:2025 & mitigasi PHP2Shell CVE-2026-109619)
+expose_php = Off
+session.upload_progress.enabled = 0
+
+; Pengaturan PHP_INI_SYSTEM yang direkomendasikan (tidak dapat diubah lewat ini_set() saat runtime)
+realpath_cache_size = 8192k
+realpath_cache_ttl = 1200
+opcache.enable = 1
+opcache.memory_consumption = 128
+opcache.max_accelerated_files = 30000
+opcache.interned_strings_buffer = 32
+opcache.validate_timestamps = 0
+opcache.revalidate_freq = 60
 ```
 
 ---
@@ -430,51 +450,59 @@ Buka `index.php` di editor teks dan sesuaikan bagian-bagian berikut agar sesuai 
 
 ### 1. Konfigurasi Utama (Wajib)
 
-Temukan bagian `// Hardcoded Looking Glass Tools Configuration` di dekat bagian atas file (~baris 184) dan perbarui nilainya:
+Temukan bagian `// Hardcoded Looking Glass Tools Configuration` (~baris 910) dan perbarui nilainya:
 
 ```php
 // Hardcoded Looking Glass Tools Configuration
-$ipv4 = 'lg.yourdomain.com';              // Alamat IPv4 server atau hostname Anda
-$ipv6 = 'lg.yourdomain.com';              // Alamat IPv6 server atau hostname Anda (kosongkan '' jika tidak tersedia)
+$ipv4 = 'lg.yourdomain.com';               // Alamat IPv4 server atau hostname Anda
+$ipv6 = 'lg.yourdomain.com';               // Alamat IPv6 server atau hostname Anda (kosongkan '' jika tidak tersedia)
 $siteName = 'LOOKING GLASS NETWORK TOOLS'; // Nama situs/perusahaan Anda
-$siteUrl = 'https://lg.yourdomain.com';    // URL Looking Glass Anda
-$siteUrlv4 = 'https://lg.yourdomain.com';  // URL khusus IPv4 untuk uji unduhan
-$siteUrlv6 = 'https://lg.yourdomain.com';  // URL khusus IPv6 untuk uji unduhan
+$defaultUrl = 'https://lg.yourdomain.com';
+$siteUrl = $defaultUrl;                    // URL Looking Glass Anda
 $serverLocation = 'JAKARTA - INDONESIA';   // Lokasi server Anda
+
+// Keamanan: biarkan false pada node publik untuk memblokir target IP privat/loopback/link-local
+$allowPrivateTargets = false;
+
+// Flag penonaktifan tool. Biarkan false untuk mengaktifkan tab UI.
+$ping = false;
+$traceroute = false;
+$mtr = false;
+$host_cmd = false;
 
 // Port Iperf
 $iperfport = '5201';                       // Port Iperf3 (default: 5201)
 
 // File uji
-$testFiles = array('250MB', '500MB', '1GB'); // Ukuran file uji unduhan (file harus ada di direktori yang sama)
+$testFiles = ['250MB', '500MB', '1GB'];    // Ukuran file uji unduhan (fallback dinamis dibatasi 2048 MB)
 ```
 
 ### 2. Informasi Kontak Header
 
-Temukan bagian `<header class="header">` (~baris 641) dan perbarui detail kontak:
+Temukan bagian `<header class="header">` (~baris 2047) dan perbarui detail kontak:
 
 | Item           | Yang perlu diubah                                         |
 | -------------- | --------------------------------------------------------- |
 | Nomor telepon  | `+62-812-6969-6969` (muncul di header desktop dan mobile) |
 | Alamat email   | `info@alsyundawy.com` (tautan mailto)                     |
-| Nomor WhatsApp | `6281269696969` di tautan `wa.me/`                        |
+| Nomor WhatsApp | `628126969696` di tautan `wa.me/` _(hanya angka)_         |
 | URL Website    | `https://www.alsyundawy.com`                              |
 
 ### 3. Tautan Navigasi
 
-Temukan bagian `<nav class="main-nav">` (~baris 680) dan perbarui tautan:
+Temukan bagian `<nav class="main-nav">` (~baris 2085) dan perbarui tautan:
 
-| Item            | Yang perlu diubah                |
-| --------------- | -------------------------------- |
-| Tautan WhatsApp | `https://wa.me/62-812-6969-6969` |
-| Tautan Telegram | `https://t.me/alsyundawy`        |
-| Tautan GitHub   | `https://github.com/alsyundawy`  |
-| Tautan Website  | `https://www.alsyundawy.com`     |
-| Email Kontak    | `mailto:info@alsyundawy.com`     |
+| Item            | Yang perlu diubah                             |
+| --------------- | --------------------------------------------- |
+| Tautan WhatsApp | `https://wa.me/628126969696` _(hanya angka)_  |
+| Tautan Telegram | `https://t.me/alsyundawy`                     |
+| Tautan GitHub   | `https://github.com/alsyundawy`               |
+| Tautan Website  | `https://www.alsyundawy.com`                  |
+| Email Kontak    | `mailto:info@alsyundawy.com`                  |
 
 ### 4. Data Terstruktur JSON-LD (SEO)
 
-Temukan bagian `JSON-LD via json_encode()` (~baris 440) dan perbarui data organisasi:
+Temukan bagian `JSON-LD via json_encode()` (~baris 1500) dan perbarui data organisasi:
 
 | Item            | Yang perlu diubah                                                                 |
 | --------------- | --------------------------------------------------------------------------------- |
@@ -489,7 +517,7 @@ Temukan bagian `JSON-LD via json_encode()` (~baris 440) dan perbarui data organi
 
 ### 5. Footer
 
-Temukan bagian `<footer class="site-footer">` (~baris 989) dan perbarui:
+Temukan bagian `<footer class="site-footer">` (~baris 2424) dan perbarui:
 
 | Item            | Yang perlu diubah                                                                                   |
 | --------------- | --------------------------------------------------------------------------------------------------- |
@@ -500,7 +528,7 @@ Temukan bagian `<footer class="site-footer">` (~baris 989) dan perbarui:
 
 ### 6. Tautan Media Sosial
 
-Temukan bagian `<div class="social-links">` di footer (~baris 1013) dan perbarui semua URL media sosial:
+Temukan bagian `<div class="social-links">` di footer (~baris 2448) dan perbarui semua URL media sosial:
 
 | Platform  | URL yang perlu diubah                                             |
 | --------- | ----------------------------------------------------------------- |
@@ -576,6 +604,21 @@ dd if=/dev/zero of=1GB.bin bs=1M count=1024 status=progress
 ---
 
 ## Catatan Perubahan
+
+### v1.1.4 — 2026-12-29 🚀 CSP Nonce, Pengerasan SSRF/Unduhan, Core Web Vitals & WCAG 2.2 AA/AAA
+
+- **[Keamanan]** Mengganti `'unsafe-inline'` pada `script-src` dengan nonce kriptografis CSP per-permintaan; mengaktifkan `upgrade-insecure-requests` secara kondisional khusus HTTPS agar akses HTTP localhost/LAN tidak rusak.
+- **[Keamanan]** Memperbaiki celah bypass prefiks direktori `realpath()` pada handler unduhan (`DIRECTORY_SEPARATOR`), menerapkan allowlist ekstensi ketat (`bin`, `zip`, `dat`, `test`, `img`, `iso`), sanitasi nama berkas `Content-Disposition`, serta membatasi stream dinamis maksimum `2048 MB` dengan penjaga overflow `PHP_INT_MAX`.
+- **[Keamanan]** Memperkeras `validateHost()` untuk menolak prefiks opsi `-` serta target IP privat/loopback/link-local/reserved kecuali `$allowPrivateTargets = true` (mitigasi SSRF OWASP A01:2025).
+- **[Keamanan]** Memperkeras `isHttpsRequest()` dengan `json_decode()` untuk `CF-Visitor` Cloudflare dan regex token RFC 7239 `Forwarded: proto=https`; menambahkan header `Cross-Origin-Opener-Policy: same-origin` dan `header_remove('X-Powered-By')`.
+- **[Keamanan]** Memperbaiki race condition `Content-Type` POST untuk respons error AJAX (`whois`, `dnslookup`) dan menambahkan `session_write_close()` sebelum proses `proc_open()` berdurasi lama.
+- **[Performa & CWV]** Menghapus stylesheet PureCSS yang tidak terpakai, font Google Montserrat/Roboto yang tidak digunakan, preconnect `cdnjs.cloudflare.com` yang mati, dan aturan CSS `.btn-green` mati; menambahkan preload `hero-lg.webp`, menghapus `loading="lazy"` dari logo header above-the-fold, menambahkan atribut `width`/`height` eksplisit, serta menghentikan layout thrashing per-chunk saat streaming output.
+- **[SEO 2026]** Memperbaiki double-escaping `$metaDescription`, menyematkan `APP_UPDATED` ke JSON-LD `dateModified`, memperbaiki URL `screenshot` ke `php-looking-glass.png`, menghapus `SearchAction` yang tidak dipakai, menyesuaikan dimensi `og:image` (`1134×909`), menambahkan `x-default` hreflang, menggunakan path relatif untuk favicon/manifest, dan menyelaraskan `<meta name="referrer">` dengan header HTTP `Referrer-Policy`.
+- **[A11y & Responsif]** Menambahkan `role="tablist"` / `role="presentation"`, `aria-live="polite"`, `role="alert"`, `aria-pressed`, `aria-expanded`, skip-link, `:focus-visible`, `scroll-margin-top`, dan `prefers-reduced-motion`; menaikkan hierarki heading (`h1` → `h2` → `h3`), menggelapkan gradasi tombol/badge/header agar kontras ≥ 4.5:1 AA, menetapkan `16px` input mobile anti auto-zoom iOS, target sentuh `44px`, breakpoint 4K, dan pengerasan seluruh 8 halaman error (`400.html`–`504.html`).
+- **[Kompatibilitas]** Menambahkan router aset statis `cli-server` yang aman serta deteksi flag native Darwin/BSD untuk `ping`/`ping6`/`traceroute`/`traceroute6`; menghapus panggilan runtime `@ini_set()` yang tidak efektif untuk direktif `PHP_INI_SYSTEM`.
+- **[Dokumentasi & Paritas]** Memperbarui `README.md`, `README-ID.md`, `CHANGELOG.md`, `DOCNOTE.md`, `SECURITY.md`, `site.webmanifest`, dan konfigurasi linter; menambahkan `.env.example` (meng-gitignore `.env` untuk `https://alsyundawy.test`); mengekspor rilis identik byte-for-byte `lg-github-1.1.4.php`.
+
+---
 
 ### v1.1.3 — 2026-10-26 (Terverifikasi 2026-11-01) 🚀 Pengerasan Produksi, Pertahanan PHP2Shell & TLS 2026
 

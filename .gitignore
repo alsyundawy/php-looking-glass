@@ -3,3 +3,7 @@
 index-1.1.*.php
 .trunk/
 .vscode/
+.env
+.env.local
+.env.*.local
+.env.vm

@@ -6,11 +6,11 @@
 
 # Alsyundawy PHP Looking Glass
 
-[![Version](https://img.shields.io/badge/version-1.1.3-brightgreen.svg)](https://github.com/alsyundawy/php-looking-glass/releases)
+[![Version](https://img.shields.io/badge/version-1.1.4-brightgreen.svg)](https://github.com/alsyundawy/php-looking-glass/releases)
 ![PHP](https://img.shields.io/badge/php-%3E%3D8.1-777bb4.svg)
 [![Latest Release](https://img.shields.io/github/v/release/alsyundawy/php-looking-glass)](https://github.com/alsyundawy/php-looking-glass/releases)
 [![Maintenance Status](https://img.shields.io/maintenance/yes/9999)](https://github.com/alsyundawy/php-looking-glass/)
-[![License](https://img.shields.io/github/license/alsyundawy/php-looking-glass)](https://github.com/alsyundawy/php-looking-glass/blob/master/LICENSE)
+[![License](https://img.shields.io/github/license/alsyundawy/php-looking-glass)](https://github.com/alsyundawy/php-looking-glass/blob/main/LICENSE)
 [![GitHub Issues](https://img.shields.io/github/issues/alsyundawy/php-looking-glass)](https://github.com/alsyundawy/php-looking-glass/issues)
 [![GitHub Pull Requests](https://img.shields.io/github/issues-pr/alsyundawy/php-looking-glass)](https://github.com/alsyundawy/php-looking-glass/pulls)
 [![Donate with PayPal](https://img.shields.io/badge/PayPal-donate-orange)](https://www.paypal.me/alsyundawy)
@@ -32,14 +32,14 @@
 
 **A professional, lightweight, single-file PHP Looking Glass tool designed for network diagnostics. Fully compatible with IPv4 and IPv6, featuring a modern, responsive UI (Dark/Light mode) and utilizing standard system utilities.**
 
-> 📦 **[`GitHub Releases (v1.1.3)`](https://github.com/alsyundawy/php-looking-glass/releases/tag/1.1.3)** &nbsp;|&nbsp;
-> 📘 **[`DocNote (14-Pillar Audit)`](DOCNOTE.md)** &nbsp;|&nbsp;
+> 📦 **[`GitHub Releases (v1.1.4)`](https://github.com/alsyundawy/php-looking-glass/releases/tag/1.1.4)** &nbsp;|&nbsp;
+> 📘 **[`DocNote (30-Pillar Audit)`](DOCNOTE.md)** &nbsp;|&nbsp;
 > 📜 **[`Changelog`](CHANGELOG.md)** &nbsp;|&nbsp;
 > 🔒 **[`Security Policy`](SECURITY.md)**
 
 ### User Interface
 
-#### Version 1.1.3 (Latest)
+#### Version 1.1.4 (Latest)
 
 ![looking-glass](php-looking-glass-v1.0.9.png)
 
@@ -59,7 +59,7 @@
 
 ## Requirements
 
-- **PHP**: Version 8.1 or higher.
+- **PHP**: Version 8.1 or higher (patched runtime **8.2.35+ / 8.3.36+ / 8.4.27+ / 8.5.12+** strongly recommended to remediate PHP2Shell CVE-2026-109618 & CVE-2026-109619).
 - **PHP Extensions**: `filter` and `json` (strictly required), `mbstring` (recommended for multibyte string operations).
 - **PHP Functions**: The following functions must not be disabled in `disable_functions` inside `php.ini`:
   - `proc_open`, `proc_get_status`, `proc_close`, `proc_terminate`
@@ -95,7 +95,13 @@ sudo dnf install php-cli php-fpm php-json php-common php-mbstring php-xml iputil
 
 ### 2. Deployment
 
-Simply download `ALSYUNDAWY-LG-GITHUB-2026.php` rename to `index.php` and upload it to your web server's public directory (e.g., `/var/www/html/lg/`).
+Download [`lg-github-1.1.4.php`](lg-github-1.1.4.php) (exact byte-for-byte release export of `index.php`), rename it to `index.php`, and upload it to your web server's public directory (e.g., `/var/www/html/lg/`) together with `lg-logo.webp`, `hero-lg.webp`, favicons, `site.webmanifest`, and error pages (`400.html`–`504.html`).
+
+For local development (FlyEnv / virtual host), copy `.env.example` to `.env` (gitignored) and point `APP_URL` / `LOCALHOST_URL` to `https://alsyundawy.test`. Alternatively, preview locally with PHP's built-in server:
+
+```bash
+php -S 127.0.0.1:8080 index.php
+```
 
 ### 3. Web Server Configuration
 
@@ -143,12 +149,12 @@ server {
     # =========================================================================
     error_page 400 /400.html;
     error_page 401 /401.html;
-    error_page 402 /402.html;
     error_page 403 /403.html;
     error_page 404 /404.html;
     error_page 500 /500.html;
     error_page 502 /502.html;
     error_page 503 /503.html;
+    error_page 504 /504.html;
 
     # =========================================================================
     # GZIP COMPRESSION
@@ -203,8 +209,8 @@ server {
 
     location ~ \.php$ {
         include snippets/fastcgi-php.conf;
-        # Adjust the socket path to match your PHP version (e.g., php8.1-fpm.sock)
-        fastcgi_pass unix:/run/php/php8.1-fpm.sock;
+        # Adjust the socket path to match your PHP version (e.g., php8.4-fpm.sock or php8.5-fpm.sock)
+        fastcgi_pass unix:/run/php/php8.4-fpm.sock;
         fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
         include fastcgi_params;
     }
@@ -256,12 +262,12 @@ Ensure `mod_rewrite`, `mod_deflate`, `mod_headers`, and `mod_http2` are enabled.
     # =========================================================================
     ErrorDocument 400 /400.html
     ErrorDocument 401 /401.html
-    ErrorDocument 402 /402.html
     ErrorDocument 403 /403.html
     ErrorDocument 404 /404.html
     ErrorDocument 500 /500.html
     ErrorDocument 502 /502.html
     ErrorDocument 503 /503.html
+    ErrorDocument 504 /504.html
 
     # =========================================================================
     # HEADERS
@@ -350,13 +356,27 @@ memory_limit = 256M
 ; Disable output buffering for real-time results (optional but recommended)
 output_buffering = Off
 zlib.output_compression = Off
+
+; Security hardening (OWASP A02:2025 & PHP2Shell CVE-2026-109619 mitigation)
+expose_php = Off
+session.upload_progress.enabled = 0
+
+; Recommended PHP_INI_SYSTEM settings (cannot be changed via ini_set() at runtime)
+realpath_cache_size = 8192k
+realpath_cache_ttl = 1200
+opcache.enable = 1
+opcache.memory_consumption = 128
+opcache.max_accelerated_files = 30000
+opcache.interned_strings_buffer = 32
+opcache.validate_timestamps = 0
+opcache.revalidate_freq = 60
 ```
 
 ---
 
 ## Service Configuration (Iperf3)
 
-To keep the Iperf3 server running in the background as a service, creates a systemd unit file.
+To keep the Iperf3 server running in the background as a service, create a systemd unit file.
 
 1. **Create the service file:**
 
@@ -431,51 +451,59 @@ Open `index.php` in a text editor and customize the following sections to match 
 
 ### 1. Main Configuration (Required)
 
-Find the `// Hardcoded Looking Glass Tools Configuration` section near the top of the file (~line 184) and update the values:
+Find the `// Hardcoded Looking Glass Tools Configuration` section (~line 910) and update the values:
 
 ```php
 // Hardcoded Looking Glass Tools Configuration
-$ipv4 = 'lg.yourdomain.com';              // Your server IPv4 address or hostname
-$ipv6 = 'lg.yourdomain.com';              // Your server IPv6 address or hostname (leave empty '' if not available)
+$ipv4 = 'lg.yourdomain.com';               // Your server IPv4 address or hostname
+$ipv6 = 'lg.yourdomain.com';               // Your server IPv6 address or hostname (leave empty '' if not available)
 $siteName = 'LOOKING GLASS NETWORK TOOLS'; // Your site/company name
-$siteUrl = 'https://lg.yourdomain.com';    // Your Looking Glass URL
-$siteUrlv4 = 'https://lg.yourdomain.com';  // IPv4-specific URL for download tests
-$siteUrlv6 = 'https://lg.yourdomain.com';  // IPv6-specific URL for download tests
+$defaultUrl = 'https://lg.yourdomain.com';
+$siteUrl = $defaultUrl;                    // Your Looking Glass URL
 $serverLocation = 'JAKARTA - INDONESIA';   // Your server location
+
+// Security: keep false on public nodes to block private/loopback/link-local targets
+$allowPrivateTargets = false;
+
+// Tool disable flags. Keep false/empty to enable the existing UI tabs.
+$ping = false;
+$traceroute = false;
+$mtr = false;
+$host_cmd = false;
 
 // Iperf Port
 $iperfport = '5201';                       // Iperf3 port (default: 5201)
 
 // Test files
-$testFiles = array('250MB', '500MB', '1GB'); // Download test file sizes (files must exist in same directory)
+$testFiles = ['250MB', '500MB', '1GB'];    // Download test file sizes (dynamic fallback capped at 2048 MB)
 ```
 
 ### 2. Header Contact Information
 
-Find the `<header class="header">` section (~line 641) and update the contact details:
+Find the `<header class="header">` section (~line 2047) and update the contact details:
 
 | Item            | What to change                                             |
 | --------------- | ---------------------------------------------------------- |
 | Phone number    | `+62-812-6969-6969` (appears in desktop and mobile header) |
 | Email address   | `info@alsyundawy.com` (mailto link)                        |
-| WhatsApp number | `6281269696969` in `wa.me/` link                           |
+| WhatsApp number | `628126969696` in `wa.me/` link _(numeric only)_           |
 | Website URL     | `https://www.alsyundawy.com`                               |
 
 ### 3. Navigation Links
 
-Find the `<nav class="main-nav">` section (~line 680) and update the links:
+Find the `<nav class="main-nav">` section (~line 2085) and update the links:
 
-| Item          | What to change                   |
-| ------------- | -------------------------------- |
-| WhatsApp link | `https://wa.me/62-812-6969-6969` |
-| Telegram link | `https://t.me/alsyundawy`        |
-| GitHub link   | `https://github.com/alsyundawy`  |
-| Website link  | `https://www.alsyundawy.com`     |
-| Contact email | `mailto:info@alsyundawy.com`     |
+| Item          | What to change                                   |
+| ------------- | ------------------------------------------------ |
+| WhatsApp link | `https://wa.me/628126969696` _(numeric only)_    |
+| Telegram link | `https://t.me/alsyundawy`                        |
+| GitHub link   | `https://github.com/alsyundawy`                  |
+| Website link  | `https://www.alsyundawy.com`                     |
+| Contact email | `mailto:info@alsyundawy.com`                     |
 
 ### 4. JSON-LD Structured Data (SEO)
 
-Find the `JSON-LD via json_encode()` section (~line 440) and update the organization data:
+Find the `JSON-LD via json_encode()` section (~line 1500) and update the organization data:
 
 | Item              | What to change                                                                     |
 | ----------------- | ---------------------------------------------------------------------------------- |
@@ -490,7 +518,7 @@ Find the `JSON-LD via json_encode()` section (~line 440) and update the organiza
 
 ### 5. Footer
 
-Find the `<footer class="site-footer">` section (~line 989) and update:
+Find the `<footer class="site-footer">` section (~line 2424) and update:
 
 | Item            | What to change                                                                                       |
 | --------------- | ---------------------------------------------------------------------------------------------------- |
@@ -501,7 +529,7 @@ Find the `<footer class="site-footer">` section (~line 989) and update:
 
 ### 6. Social Media Links
 
-Find the `<div class="social-links">` section in the footer (~line 1013) and update all social media URLs:
+Find the `<div class="social-links">` section in the footer (~line 2448) and update all social media URLs:
 
 | Platform  | URL to change                                                 |
 | --------- | ------------------------------------------------------------- |
@@ -577,6 +605,21 @@ dd if=/dev/zero of=1GB.bin bs=1M count=1024 status=progress
 ---
 
 ## Changelog
+
+### v1.1.4 — 2026-12-29 🚀 CSP Nonce, SSRF/Download Hardening, Core Web Vitals & WCAG 2.2 AA/AAA
+
+- **[Security]** Replaced `'unsafe-inline'` in `script-src` with a per-request cryptographic CSP nonce; emitted `upgrade-insecure-requests` conditionally on HTTPS only so plain HTTP localhost/LAN deployments remain functional.
+- **[Security]** Fixed realpath directory prefix bypass in the download handler (`DIRECTORY_SEPARATOR`), enforced strict extension allowlist (`bin`, `zip`, `dat`, `test`, `img`, `iso`), sanitized `Content-Disposition` filenames, and capped dynamic streaming at `2048 MB` with `PHP_INT_MAX` overflow guard.
+- **[Security]** Hardened `validateHost()` to reject leading `-` options and private/loopback/link-local/reserved targets unless `$allowPrivateTargets = true` (OWASP A01:2025 SSRF mitigation).
+- **[Security]** Hardened `isHttpsRequest()` with `json_decode()` for Cloudflare `CF-Visitor` and stricter RFC 7239 `Forwarded` `proto=https` regex; added `Cross-Origin-Opener-Policy: same-origin` and `header_remove('X-Powered-By')`.
+- **[Security]** Fixed POST `Content-Type` race for AJAX (`whois`, `dnslookup`) error responses and added `session_write_close()` prior to long-running `proc_open()` calls.
+- **[Performance & CWV]** Removed unused PureCSS stylesheet, unused Montserrat/Roboto Google Fonts, unused `cdnjs.cloudflare.com` preconnect, and dead `.btn-green` CSS; added `hero-lg.webp` preload, removed `loading="lazy"` from above-the-fold header logo, added explicit `width`/`height` on logo images, and eliminated per-chunk layout thrash during streaming output.
+- **[SEO 2026]** Fixed `$metaDescription` double-escaping, pinned JSON-LD `dateModified` to `APP_UPDATED`, fixed `screenshot` URL to `php-looking-glass.png`, removed unused `SearchAction`, corrected `og:image` dimensions to `1134×909`, added `x-default` hreflang, switched favicon/manifest URLs to relative paths, and aligned `<meta name="referrer">` with HTTP `Referrer-Policy`.
+- **[A11y & Responsive]** Added missing `role="tablist"` / `role="presentation"`, `aria-live="polite"`, `role="alert"`, `aria-pressed`, `aria-expanded`, skip-link, `:focus-visible`, `scroll-margin-top`, and `prefers-reduced-motion`; upgraded heading hierarchy (`h1` → `h2` → `h3`), adjusted bright gradient stops for ≥ 4.5:1 AA contrast, added iOS `16px` input font-size floor, `44px` mobile touch targets, 4K breakpoint, and hardened all 8 error pages (`400.html`–`504.html`).
+- **[Compatibility]** Added safe `cli-server` static asset router and Darwin/BSD native `ping`/`ping6`/`traceroute`/`traceroute6` flag handling; removed ineffective runtime `@ini_set()` calls for `PHP_INI_SYSTEM` opcache/realpath directives.
+- **[Docs & Parity]** Updated `README.md`, `README-ID.md`, `CHANGELOG.md`, `DOCNOTE.md`, `SECURITY.md`, `site.webmanifest`, and linter configs; added `.env.example` (gitignoring `.env` for `https://alsyundawy.test`); exported 100% byte-for-byte parity release `lg-github-1.1.4.php`.
+
+---
 
 ### v1.1.3 — 2026-10-26 (Verified 2026-11-01) 🚀 Production Hardening, PHP2Shell & TLS 2026 Defense
 

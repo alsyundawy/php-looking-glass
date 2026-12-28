@@ -13,7 +13,8 @@ $finder = Finder::create()
     ->notName('.php-cs-fixer*.php')
     ->name('index.php')
     ->name('lg-github-1.1.2.php')
-    ->name('lg-github-1.1.3.php');
+    ->name('lg-github-1.1.3.php')
+    ->name('lg-github-1.1.4.php');
 
 $config = new Config();
 
