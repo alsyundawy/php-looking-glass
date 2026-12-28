@@ -323,6 +323,16 @@
  *       cancellation, Reset abort support, submit-button busy locking (aria-busy),
  *       inline Reload Page recovery button on HTTP 403, active tab fallback when CLI
  *       tools are disabled, dead $tab['link'] removal, and URL hash tab activation.
+ *   - Real-Time Streaming Fix & Under-the-Hood Stack Optimization (UI Unchanged):
+ *     * Preserved exact original visual layout (no added toolbars, modals, or extra buttons).
+ *     * Moved ob_end_clean() BEFORE banner echo; added ignore_user_abort(false),
+ *       apache_setenv('no-gzip','1'), zlib.output_compression=0, implicit_flush=1,
+ *       ob_implicit_flush(true), Cache-Control: no-transform, guarded ob_flush()+flush(),
+ *       Linux stdbuf -oL -eL wrapping, and connection_aborted() cleanup (250ms select).
+ *     * Maximized Bootstrap 5.3.9 (data-bs-theme SSR+sync, Tooltip on existing icon buttons,
+ *       inline spinner-border-sm while busy, Tab hash activation), jQuery 4.1.0 (single
+ *       namespaced .lg delegated IIFE, prefers-reduced-motion guard, Ctrl+Enter/Esc),
+ *       and Font Awesome 7.3.1 (canonical fa-solid prefixes + fa-fw table alignment).
  *   - Dependencies, Static Analysis & UI Parity:
  *     * Upgraded Bootstrap 5.3.8 -> 5.3.9, Font Awesome 6.7.2 -> 7.3.1, and
  *       jQuery 3.7.1 -> 4.1.0 with live-verified OpenSSL SHA-384 SRI hashes.
@@ -631,7 +641,7 @@ function processReadPipes(array $read, array $pipes, string &$stdout, string &$s
 {
     $write = null;
     $except = null;
-    $selected = stream_select($read, $write, $except, 1);
+    $selected = stream_select($read, $write, $except, 0, 250000);
     if ($selected === false || $selected <= 0) {
         return;
     }
@@ -733,9 +743,10 @@ function processCheckTimeout(mixed $process, float $startedAt, int $timeout): bo
  * @param int $timeout
  * @param (callable(string): void)|null $stdoutCallback
  * @param (callable(string): void)|null $stderrCallback
+ * @param string|null $stopFile
  * @return array{stdout:string, stderr:string, exit_code:int|null, timed_out:bool, started:bool}
  */
-function runProcess(array $command, int $timeout = 30, ?callable $stdoutCallback = null, ?callable $stderrCallback = null): array
+function runProcess(array $command, int $timeout = 30, ?callable $stdoutCallback = null, ?callable $stderrCallback = null, ?string $stopFile = null): array
 {
     $descriptorSpec = [
         0 => ['pipe', 'r'],
@@ -776,6 +787,18 @@ function runProcess(array $command, int $timeout = 30, ?callable $stdoutCallback
 
         $status = proc_get_status($process);
         if (!$status['running']) {
+            break;
+        }
+
+        $shouldStop = ($stopFile !== null && is_file($stopFile))
+            || ($stopFile === null && PHP_SAPI !== 'cli' && $stdoutCallback !== null && connection_aborted() !== 0);
+        if ($shouldStop) {
+            proc_terminate($process, 15);
+            usleep(100000);
+            $abortedStatus = proc_get_status($process);
+            if ($abortedStatus['running']) {
+                proc_terminate($process, 9);
+            }
             break;
         }
 
@@ -1112,6 +1135,59 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET' && isset($_GET['download']))
     exit;
 }
 
+/**
+ * Build a validated temporary path for a session-bound streaming job.
+ */
+function streamJobPath(string $jobId, string $ext): string
+{
+    return sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'lg_stream_' . $jobId . '.' . $ext;
+}
+
+/**
+ * Validate a streaming job ID format (32 lowercase hex chars).
+ */
+function isValidStreamJobId(mixed $value): bool
+{
+    return is_string($value) && preg_match('/^[a-f0-9]{32}$/', $value) === 1;
+}
+
+/**
+ * Remove temporary files for a completed streaming job.
+ */
+function streamJobCleanup(string $jobId): void
+{
+    foreach (['log', 'done', 'stop'] as $ext) {
+        $path = streamJobPath($jobId, $ext);
+        if (is_file($path)) {
+            $removed = @unlink($path);
+            if (!$removed) {
+                error_log('Looking Glass: unable to unlink temp stream file.');
+            }
+        }
+    }
+}
+
+/**
+ * Garbage-collect stale streaming job files older than 90 seconds.
+ */
+function streamJobGc(): void
+{
+    $files = glob(sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'lg_stream_*');
+    if (!is_array($files)) {
+        return;
+    }
+    $cutoff = time() - 90;
+    foreach ($files as $file) {
+        $mtime = @filemtime($file);
+        if ($mtime !== false && $mtime < $cutoff && is_file($file)) {
+            $removed = @unlink($file);
+            if (!$removed) {
+                error_log('Looking Glass: unable to GC stale stream file.');
+            }
+        }
+    }
+}
+
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     header(HEADER_NO_ACCEL_BUFFERING);
     header(HEADER_NO_ENCODING);
@@ -1123,7 +1199,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     $raw_csrf = $_POST['csrf'] ?? '';
     $csrf = is_string($raw_csrf) ? $raw_csrf : '';
     $session_csrf = $_SESSION['csrf'] ?? null;
-    $isAjaxCmd = in_array($cmd, ['whois', 'dnslookup'], true);
+    $isStreamControl = in_array($cmd, ['stream_init', 'stream_poll', 'stream_stop'], true);
+    $isAjaxCmd = $isStreamControl || in_array($cmd, ['whois', 'dnslookup'], true);
 
     if ($csrf === '' || !is_string($session_csrf) || !hash_equals($session_csrf, $csrf)) {
         if ($isAjaxCmd) {
@@ -1133,6 +1210,105 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
         header('Content-Type: text/plain; charset=utf-8');
         echo "Session Invalid. Please reload the page & Try again.\nSesi Tidak Valid. Silahkan muat ulang halaman dan mencoba kembali.";
         exit;
+    }
+
+    if ($cmd === 'stream_init') {
+        streamJobGc();
+        try {
+            $jobId = bin2hex(random_bytes(16));
+        } catch (Throwable $e) {
+            jsonResponse(['error' => 'Unable to initialize streaming job.'], 500);
+        }
+        /** @var mixed $rawJobs */
+        $rawJobs = $_SESSION['lg_jobs'] ?? null;
+        /** @var array<string, int> $jobs */
+        $jobs = is_array($rawJobs) ? $rawJobs : [];
+        if (count($jobs) >= 20) {
+            $jobs = array_slice($jobs, -19, 19, true);
+        }
+        $jobs[$jobId] = time();
+        $_SESSION['lg_jobs'] = $jobs;
+        session_write_close();
+        jsonResponse(['job' => $jobId]);
+    }
+
+    if ($cmd === 'stream_poll') {
+        $rawJob = $_POST['job'] ?? null;
+        if (!isValidStreamJobId($rawJob)) {
+            jsonResponse(['error' => 'Invalid stream job.'], 403);
+        }
+        /** @var string $jobId */
+        $jobId = $rawJob;
+        /** @var mixed $rawJobs */
+        $rawJobs = $_SESSION['lg_jobs'] ?? null;
+        if (!is_array($rawJobs) || !isset($rawJobs[$jobId])) {
+            jsonResponse(['error' => 'Unauthorized stream job.'], 403);
+        }
+
+        $rawOffset = $_POST['offset'] ?? '0';
+        $offset = (is_string($rawOffset) && ctype_digit($rawOffset)) ? (int) $rawOffset : 0;
+        $logFile = streamJobPath($jobId, 'log');
+        $doneFile = streamJobPath($jobId, 'done');
+        // Check completion before reading so no trailing bytes are missed.
+        $isDone = is_file($doneFile);
+        $chunk = '';
+        $newOffset = $offset;
+        clearstatcache(true, $logFile);
+
+        if (is_file($logFile)) {
+            $size = @filesize($logFile);
+            if ($size !== false && $offset < $size) {
+                $fp = @fopen($logFile, 'rb');
+                if ($fp !== false) {
+                    if ($offset === 0 || fseek($fp, $offset) === 0) {
+                        $read = fread($fp, 65536);
+                        if ($read !== false) {
+                            $chunk = $read;
+                            $newOffset = $offset + strlen($read);
+                        }
+                    }
+                    fclose($fp);
+                }
+            }
+            $finished = $isDone && ($size === false || $newOffset >= $size);
+        } else {
+            $finished = $isDone;
+        }
+
+        if ($finished) {
+            unset($rawJobs[$jobId]);
+            $_SESSION['lg_jobs'] = $rawJobs;
+            session_write_close();
+            streamJobCleanup($jobId);
+        } else {
+            session_write_close();
+        }
+
+        jsonResponse(['chunk' => $chunk, 'offset' => $newOffset, 'done' => $finished]);
+    }
+
+    if ($cmd === 'stream_stop') {
+        $rawJob = $_POST['job'] ?? null;
+        if (!isValidStreamJobId($rawJob)) {
+            jsonResponse(['error' => 'Invalid stream job.'], 403);
+        }
+        /** @var string $jobId */
+        $jobId = $rawJob;
+        /** @var mixed $rawJobs */
+        $rawJobs = $_SESSION['lg_jobs'] ?? null;
+        if (!is_array($rawJobs) || !isset($rawJobs[$jobId])) {
+            jsonResponse(['error' => 'Unauthorized stream job.'], 403);
+        }
+        session_write_close();
+        $stopFile = streamJobPath($jobId, 'stop');
+        $written = @file_put_contents($stopFile, '1', LOCK_EX);
+        if ($written !== false) {
+            $modeSet = @chmod($stopFile, 0600);
+            if (!$modeSet) {
+                error_log('Looking Glass: unable to chmod stop file.');
+            }
+        }
+        jsonResponse(['stopped' => true]);
     }
 
     if ($host === '' || !validateHost($host, $allowPrivateTargets)) {
@@ -1147,6 +1323,21 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     }
 
     // Release PHP session file lock before executing potentially slow network diagnostics.
+    $rawStreamJob = $_POST['job'] ?? null;
+    $streamJobId = '';
+    if ($rawStreamJob !== null && $rawStreamJob !== '') {
+        if (!isValidStreamJobId($rawStreamJob)) {
+            jsonResponse(['error' => 'Invalid stream job.'], 403);
+        }
+        /** @var string $candidateJobId */
+        $candidateJobId = $rawStreamJob;
+        /** @var mixed $rawSessionJobs */
+        $rawSessionJobs = $_SESSION['lg_jobs'] ?? null;
+        if (!is_array($rawSessionJobs) || !isset($rawSessionJobs[$candidateJobId])) {
+            jsonResponse(['error' => 'Unauthorized stream job.'], 403);
+        }
+        $streamJobId = $candidateJobId;
+    }
     session_write_close();
 
     // --- WHOIS Handler ---
@@ -1337,6 +1528,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     ];
 
     header('Content-Type: text/plain; charset=utf-8');
+    header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0, no-transform');
 
     $command = $command_map[$cmd] ?? null;
     if (!is_array($command)) {
@@ -1345,64 +1537,125 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
         exit;
     }
 
-    echo TERMINAL_SEPARATOR;
-    echo '|| Menjalankan: ' . commandToDisplay($command) . "\n";
-    echo '|| Dari Server: ' . trim($serverLocation);
-    echo "\n" . TERMINAL_SEPARATOR . "\n";
+    $isStreamCmd = in_array($cmd, ['ping', 'ping6', 'traceroute', 'traceroute6', 'mtr', 'mtr6'], true);
+    $jobLogFile = ($streamJobId !== '' && $isStreamCmd) ? streamJobPath($streamJobId, 'log') : null;
+    $jobDoneFile = ($streamJobId !== '' && $isStreamCmd) ? streamJobPath($streamJobId, 'done') : null;
+    $jobStopFile = ($streamJobId !== '' && $isStreamCmd) ? streamJobPath($streamJobId, 'stop') : null;
 
-    while (ob_get_level() > 0) {
-        @ob_end_clean();
-    }
-
-    flush();
-
-    $result = runProcess(
-        $command,
-        30,
-        // NOTE: Output is sent as Content-Type: text/plain and consumed by
-        // JavaScript via createTextNode(), which is inherently XSS-safe.
-        // Do NOT add sanitizeOutput() here — it would double-encode entities
-        // (e.g. '<' becomes '&amp;lt;') and corrupt terminal output display.
-        static function (string $chunk): void {
-            echo $chunk;
-            flush();
+    if ($jobLogFile !== null && $jobDoneFile !== null) {
+        ignore_user_abort(true);
+        $created = @file_put_contents($jobLogFile, '', LOCK_EX);
+        if ($created !== false) {
+            $modeSet = @chmod($jobLogFile, 0600);
+            if (!$modeSet) {
+                error_log('Looking Glass: unable to chmod stream log file.');
+            }
         }
-    );
-
-    if (!$result['started']) {
-        http_response_code(500);
-        echo 'Error: Gagal mengeksekusi perintah pada server.';
-        if ($result['stderr'] !== '') {
-            echo "\n" . $result['stderr'];
+    } else {
+        ignore_user_abort(false);
+        if (function_exists('apache_setenv')) {
+            $noGzipSet = @apache_setenv('no-gzip', '1');
+            if (!$noGzipSet) {
+                error_log('Looking Glass: apache_setenv(no-gzip, 1) returned false.');
+            }
         }
-        exit;
+        @ini_set('zlib.output_compression', '0');
+        @ini_set('implicit_flush', '1');
+
+        while (ob_get_level() > 0) {
+            @ob_end_clean();
+        }
+        ob_implicit_flush(true);
     }
 
-    if ($result['stderr'] !== '') {
-        echo "\n--- [STDERR] ---\n" . $result['stderr'];
-        if (
-            str_contains($result['stderr'], 'Operation not permitted') ||
-            str_contains($result['stderr'], 'SOCK_RAW') ||
-            str_contains($result['stderr'], 'cap_net_raw')
-        ) {
-            $pingPath = findBinary('ping');
-            echo "\n\n" . TERMINAL_SEPARATOR;
-            echo "|| [SOLUSI PERIZINAN ICMP PING / RAW SOCKET]\n";
-            echo "|| User web server (www-data/apache/nginx) tidak memiliki izin raw socket.\n";
-            echo "|| Silahkan jalankan salah satu perintah berikut pada server Linux Anda:\n";
-            echo "||   1) sudo setcap cap_net_raw+ep " . $pingPath . "\n";
-            echo "||   2) sudo chmod u+s " . $pingPath . "\n";
-            echo "||   3) sudo sysctl -w net.ipv4.ping_group_range=\"0 2147483647\"\n";
-            echo TERMINAL_SEPARATOR;
+    $emitChunk = static function (string $chunk) use ($jobLogFile): void {
+        if ($jobLogFile !== null) {
+            $written = @file_put_contents($jobLogFile, $chunk, FILE_APPEND | LOCK_EX);
+            if ($written === false) {
+                error_log('Looking Glass: failed to append stream chunk.');
+            }
+            return;
+        }
+        echo $chunk;
+        if (ob_get_level() > 0) {
+            @ob_flush();
+        }
+        flush();
+    };
+
+    /** @var list<string> $execCommand */
+    $execCommand = $command;
+    if (PHP_OS_FAMILY === 'Linux' && $isStreamCmd) {
+        $stdbufPath = findBinary('stdbuf');
+        if ($stdbufPath !== 'stdbuf') {
+            $execCommand = [$stdbufPath, '-oL', '-eL', ...$execCommand];
         }
     }
 
-    if ($result['timed_out']) {
-        echo "\n\n" . TERMINAL_SEPARATOR;
-        echo "|| Error: Proses melampaui batas waktu (30 detik) dan telah dihentikan.\n";
-        echo TERMINAL_SEPARATOR;
+    try {
+        $emitChunk(TERMINAL_SEPARATOR . '|| Menjalankan: ' . commandToDisplay($command) . "\n|| Dari Server: " . trim($serverLocation) . "\n" . TERMINAL_SEPARATOR . "\n");
+
+        $result = runProcess(
+            $execCommand,
+            30,
+            // NOTE: Output is sent as Content-Type: text/plain and consumed by
+            // JavaScript via createTextNode(), which is inherently XSS-safe.
+            // Do NOT add sanitizeOutput() here — it would double-encode entities
+            // (e.g. '<' becomes '&amp;lt;') and corrupt terminal output display.
+            $emitChunk,
+            null,
+            $jobStopFile
+        );
+
+        if (!$result['started']) {
+            if ($jobLogFile === null) {
+                http_response_code(500);
+            }
+            $errMsg = 'Error: Gagal mengeksekusi perintah pada server.';
+            if ($result['stderr'] !== '') {
+                $errMsg .= "\n" . $result['stderr'];
+            }
+            $emitChunk($errMsg);
+        } else {
+            if ($result['stderr'] !== '') {
+                $stderrOut = "\n--- [STDERR] ---\n" . $result['stderr'];
+                if (
+                    str_contains($result['stderr'], 'Operation not permitted') ||
+                    str_contains($result['stderr'], 'SOCK_RAW') ||
+                    str_contains($result['stderr'], 'cap_net_raw')
+                ) {
+                    $pingPath = findBinary('ping');
+                    $stderrOut .= "\n\n" . TERMINAL_SEPARATOR;
+                    $stderrOut .= "|| [SOLUSI PERIZINAN ICMP PING / RAW SOCKET]\n";
+                    $stderrOut .= "|| User web server (www-data/apache/nginx) tidak memiliki izin raw socket.\n";
+                    $stderrOut .= "|| Silahkan jalankan salah satu perintah berikut pada server Linux Anda:\n";
+                    $stderrOut .= "||   1) sudo setcap cap_net_raw+ep " . $pingPath . "\n";
+                    $stderrOut .= "||   2) sudo chmod u+s " . $pingPath . "\n";
+                    $stderrOut .= "||   3) sudo sysctl -w net.ipv4.ping_group_range=\"0 2147483647\"\n";
+                    $stderrOut .= TERMINAL_SEPARATOR;
+                }
+                $emitChunk($stderrOut);
+            }
+
+            if ($result['timed_out']) {
+                $emitChunk("\n\n" . TERMINAL_SEPARATOR . "|| Error: Proses melampaui batas waktu (30 detik) dan telah dihentikan.\n" . TERMINAL_SEPARATOR);
+            }
+        }
+    } finally {
+        if ($jobDoneFile !== null) {
+            $doneWritten = @file_put_contents($jobDoneFile, '1', LOCK_EX);
+            if ($doneWritten !== false) {
+                $doneModeSet = @chmod($jobDoneFile, 0600);
+                if (!$doneModeSet) {
+                    error_log('Looking Glass: unable to chmod stream done file.');
+                }
+            }
+        }
     }
 
+    if ($jobLogFile !== null) {
+        echo 'ok';
+    }
     exit;
 }
 
@@ -1411,7 +1664,7 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
     $theme = $_COOKIE['theme'];
 }
 ?><!DOCTYPE html>
-<html lang="id" data-theme="<?php echo $theme; ?>">
+<html lang="id" data-theme="<?php echo $theme; ?>" data-bs-theme="<?php echo $theme; ?>">
 
 <head>
     <meta charset="UTF-8">
@@ -2177,7 +2430,7 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
                     </ul>
 
                     <div class="nav-item nav-item-theme">
-                        <button type="button" id="themeToggle" aria-label="Toggle dark/light theme" aria-pressed="<?php echo $theme === 'dark' ? 'true' : 'false'; ?>">
+                        <button type="button" id="themeToggle" data-bs-toggle="tooltip" data-bs-placement="bottom" data-bs-title="Toggle dark/light theme" aria-label="Toggle dark/light theme" aria-pressed="<?php echo $theme === 'dark' ? 'true' : 'false'; ?>">
                             <i class="fa-solid fa-moon" aria-hidden="true"></i>
                         </button>
                     </div>
@@ -2189,12 +2442,12 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
                 <div class="col-lg-4 col-md-12 col-12">
                     <div class="info-card">
                         <div class="info-card-body">
-                            <h2 class="info-card-title"><i class="fas fa-server" aria-hidden="true"></i>SERVER INFO</h2>
+                            <h2 class="info-card-title"><i class="fa-solid fa-server" aria-hidden="true"></i>SERVER INFO</h2>
                             <table class="data-table">
                                 <thead><tr class="visually-hidden"><th>Property</th><th>Separator</th><th>Value</th></tr></thead>
                                 <tbody>
                                 <tr>
-                                    <td><i class="fas fa-location-dot" aria-hidden="true"></i>SERVER LOCATION</td>
+                                    <td><i class="fa-solid fa-location-dot fa-fw" aria-hidden="true"></i>SERVER LOCATION</td>
                                     <td>:</td>
                                     <td>
                                         <?php echo sanitizeOutput($serverLocation); ?>
@@ -2202,7 +2455,7 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
                                 </tr>
                                 <?php if (!empty($ipv4)) : ?>
                                     <tr>
-                                        <td><i class="fas fa-globe" aria-hidden="true"></i>Server IPv4</td>
+                                        <td><i class="fa-solid fa-globe fa-fw" aria-hidden="true"></i>Server IPv4</td>
                                         <td>:</td>
                                         <td>
                                             <?php echo sanitizeOutput($ipv4); ?>
@@ -2211,7 +2464,7 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
                                 <?php endif; ?>
                                 <?php if (!empty($ipv6)) : ?>
                                     <tr>
-                                        <td><i class="fas fa-network-wired" aria-hidden="true"></i>Server IPv6</td>
+                                        <td><i class="fa-solid fa-network-wired fa-fw" aria-hidden="true"></i>Server IPv6</td>
                                         <td>:</td>
                                         <td>
                                             <?php echo sanitizeOutput($ipv6); ?>
@@ -2224,17 +2477,17 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
                     </div>
                     <div class="info-card">
                         <div class="info-card-body">
-                            <h2 class="info-card-title"><i class="fas fa-network-wired" aria-hidden="true"></i>YOUR IP ADDRESS</h2>
+                            <h2 class="info-card-title"><i class="fa-solid fa-network-wired" aria-hidden="true"></i>YOUR IP ADDRESS</h2>
                             <table class="data-table">
                                 <thead><tr class="visually-hidden"><th>Property</th><th>Separator</th><th>Value</th></tr></thead>
                                 <tbody>
                                 <tr>
-                                    <td><i class="fas fa-desktop" aria-hidden="true"></i>Your IPv4</td>
+                                    <td><i class="fa-solid fa-desktop fa-fw" aria-hidden="true"></i>Your IPv4</td>
                                     <td>:</td>
                                     <td><span id="clientIPv4">Loading...</span></td>
                                 </tr>
                                 <tr>
-                                    <td><i class="fas fa-laptop" aria-hidden="true"></i>Your IPv6</td>
+                                    <td><i class="fa-solid fa-laptop fa-fw" aria-hidden="true"></i>Your IPv6</td>
                                     <td>:</td>
                                     <td><span id="clientIPv6">Loading...</span></td>
                                 </tr>
@@ -2247,7 +2500,7 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
                     <?php if (!empty($iperfport)) : ?>
                         <div class="info-card info-card--full">
                             <div class="info-card-body">
-                                <h2 class="info-card-title"><i class="fas fa-gauge-high" aria-hidden="true"></i>IPERF TEST</h2>
+                                <h2 class="info-card-title"><i class="fa-solid fa-gauge-high" aria-hidden="true"></i>IPERF TEST</h2>
                                 <?php if (!empty($ipv4)) : ?>
                                     <h3 class="iperf-subhead">IPv4</h3>
                                     <pre class="iperf-cmd-box">iperf3 -c <?php echo sanitizeOutput($ipv4); ?> -p <?php echo sanitizeOutput($iperfport); ?> -P 4</pre>
@@ -2372,7 +2625,7 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
                                             data-bs-target="#<?php echo sanitizeOutput($tab['id']); ?>-panel" type="button" role="tab"
                                             aria-controls="<?php echo sanitizeOutput($tab['id']); ?>-panel"
                                             aria-selected="<?php echo $tab['active'] ? 'true' : 'false'; ?>">
-                                            <i class="fas <?php echo sanitizeOutput($tab['icon']); ?>" aria-hidden="true"></i>
+                                            <i class="fa-solid <?php echo sanitizeOutput($tab['icon']); ?>" aria-hidden="true"></i>
                                             <?php echo sanitizeOutput($tab['label']); ?>
                                         </button>
                                     </li>
@@ -2384,7 +2637,7 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
                                         id="<?php echo sanitizeOutput($tab['id']); ?>-panel" role="tabpanel"
                                         aria-labelledby="<?php echo sanitizeOutput($tab['id']); ?>-tab">
                                         <div class="tab-section-header">
-                                            <h3><i class="fas <?php echo sanitizeOutput($tab['icon']); ?>" aria-hidden="true"></i> <?php echo sanitizeOutput($tab['label']); ?></h3>
+                                            <h3><i class="fa-solid <?php echo sanitizeOutput($tab['icon']); ?>" aria-hidden="true"></i> <?php echo sanitizeOutput($tab['label']); ?></h3>
                                             <p><?php echo sanitizeOutput($tab['desc']); ?></p>
                                         </div>
                                         <?php
@@ -2417,8 +2670,8 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
                                             <div class="form-actions form-actions--full">
                                                 <input type="hidden" name="csrf" value="<?php echo sanitizeOutput($csrf_token); ?>">
                                                 <input type="hidden" name="cmd" value="<?php echo sanitizeOutput($tab['id']); ?>">
-                                                <button type="submit" class="action-btn action-btn-primary"><i class="fas fa-play" aria-hidden="true"></i><?php echo sanitizeOutput($submitLabel); ?></button>
-                                                <button type="button" class="action-btn action-btn-reset reset-tab-btn"><i class="fas fa-eraser" aria-hidden="true"></i>Reset</button>
+                                                <button type="submit" class="action-btn action-btn-primary"><i class="fa-solid fa-play" aria-hidden="true"></i><?php echo sanitizeOutput($submitLabel); ?></button>
+                                                <button type="button" class="action-btn action-btn-reset reset-tab-btn"><i class="fa-solid fa-eraser" aria-hidden="true"></i>Reset</button>
                                             </div>
                                         </form>
                                         <div class="output-section" data-output-for="<?php echo sanitizeOutput($tab['id']); ?>">
@@ -2490,17 +2743,23 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
             </div>
         </footer>
     </div>
-    <button type="button" id="scrollToTop" class="scroll-top-btn" aria-label="Scroll to top"><i class="fa-solid fa-circle-arrow-up" aria-hidden="true"></i></button>
+    <button type="button" id="scrollToTop" class="scroll-top-btn" data-bs-toggle="tooltip" data-bs-placement="left" data-bs-title="Scroll to top" aria-label="Scroll to top"><i class="fa-solid fa-circle-arrow-up" aria-hidden="true"></i></button>
     <script src="https://cdn.jsdelivr.net/npm/jquery@4.1.0/dist/jquery.min.js" integrity="sha384-UGSi5euAzE1p4sK41+yKs3vtdPcidmaW6fY2NUITZkjIPyMVUUYB/BV4A5Oa8uu2" crossorigin="anonymous" nonce="<?php echo sanitizeOutput($cspNonce); ?>"></script>
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/js/bootstrap.bundle.min.js" integrity="sha384-WyOxWvTyr1QaMPfiPJSv76iReVthorl5uWlFtZPyK0IEB0hGzo9y5Bp9mYanr8Bu" crossorigin="anonymous" nonce="<?php echo sanitizeOutput($cspNonce); ?>"></script>
     <script nonce="<?php echo sanitizeOutput($cspNonce); ?>">
-    (function () {
+    (function ($) {
         const rootEl = document.documentElement,
             themeBtn = document.getElementById("themeToggle"),
             themeIcon = themeBtn ? themeBtn.querySelector("i") : null,
             scrollBtn = document.getElementById("scrollToTop"),
             loaderEl = document.getElementById("progressLoader"),
             activeRequests = new Map(),
+            connectingCount = new Set(),
+            historyListId = "domain_history_list",
+            historyKey = "lg_history",
+            defaultHosts = ["google.com", "cloudflare.com", "github.com", "orion.net.id", "alsyundawy.com", "8.8.8.8", "1.1.1.1", "9.9.9.9"],
+            hasBootstrap = () => typeof window.bootstrap !== "undefined" && window.bootstrap !== null,
+            prefersReducedMotion = () => window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches,
             escapeHtml = str => {
                 if (str === null || str === undefined) return "";
                 return String(str)
@@ -2513,26 +2772,61 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
             safeFaIcon = name => (typeof name === "string" && /^fa-[a-z0-9-]+$/.test(name)) ? name : "fa-circle-info",
             safeClassToken = name => String(name || "").toLowerCase().replace(/[^a-z0-9-]/g, ""),
             recordIcons = { A: "fa-globe", AAAA: "fa-network-wired", NS: "fa-server", MX: "fa-envelope", SOA: "fa-database", TXT: "fa-file-lines" },
+            scrollToTopPos = topPos => {
+                const dest = Math.max(0, Math.round(topPos));
+                if (prefersReducedMotion()) {
+                    window.scrollTo(0, dest);
+                } else {
+                    $("html,body").stop(true).animate({ scrollTop: dest }, 250);
+                }
+            },
             syncLoader = () => {
-                if (loaderEl) loaderEl.classList.toggle("active", activeRequests.size > 0);
+                if (loaderEl) loaderEl.classList.toggle("active", connectingCount.size > 0);
             },
             setSubmitBusy = ($form, isBusy) => {
-                const btn = $form.find('button[type="submit"]')[0];
-                if (!btn) return;
-                btn.disabled = isBusy;
-                btn.setAttribute("aria-busy", isBusy ? "true" : "false");
+                const $btn = $form.find('button[type="submit"]');
+                if (!$btn.length) return;
+                const btnEl = $btn[0];
+                if (!$btn.data("orig-icon-class")) {
+                    $btn.data("orig-icon-class", $btn.find("i").first().attr("class") || "fa-solid fa-play");
+                }
+                btnEl.disabled = isBusy;
+                btnEl.setAttribute("aria-busy", isBusy ? "true" : "false");
+                const $slot = $btn.find("i, .spinner-border").first();
+                if (isBusy) {
+                    $slot.replaceWith('<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>');
+                } else if ($slot.length) {
+                    $slot.replaceWith('<i class="' + escapeHtml($btn.data("orig-icon-class")) + '" aria-hidden="true"></i>');
+                }
             },
             abortTabRequest = tabKey => {
                 const prev = activeRequests.get(tabKey);
+                connectingCount.delete(tabKey);
                 if (prev) {
                     activeRequests.delete(tabKey);
-                    prev.abort();
-                    syncLoader();
+                    if (prev.jobId && prev.csrf) {
+                        const stopFd = new window.FormData();
+                        stopFd.append("cmd", "stream_stop");
+                        stopFd.append("job", prev.jobId);
+                        stopFd.append("csrf", prev.csrf);
+                        fetch(window.location.pathname, { method: "POST", headers: { "X-Requested-With": "XMLHttpRequest" }, body: stopFd }).catch(() => { /* ignore */ });
+                    }
+                    prev.controller.abort();
                 }
+                syncLoader();
+            },
+            initTooltips = () => {
+                if (!hasBootstrap() || !window.bootstrap.Tooltip) return;
+                document.querySelectorAll('[data-bs-toggle="tooltip"]').forEach(el => {
+                    window.bootstrap.Tooltip.getOrCreateInstance(el, { trigger: "hover focus", container: "body" });
+                });
             },
             syncThemeUi = syncMeta => {
                 const isDark = "dark" === rootEl.getAttribute("data-theme");
-                rootEl.style.colorScheme = isDark ? "dark" : "light";
+                const themeVal = isDark ? "dark" : "light";
+                const nextLabel = isDark ? "Switch to light theme" : "Switch to dark theme";
+                rootEl.setAttribute("data-bs-theme", themeVal);
+                rootEl.style.colorScheme = themeVal;
                 if (syncMeta) {
                     const colorVal = isDark ? "#0d1117" : "#fafbfc";
                     document.querySelectorAll('meta[name="theme-color"]').forEach(meta => {
@@ -2545,7 +2839,14 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
                 }
                 if (themeBtn) {
                     themeBtn.setAttribute("aria-pressed", isDark ? "true" : "false");
-                    themeBtn.setAttribute("aria-label", isDark ? "Switch to light theme" : "Switch to dark theme");
+                    themeBtn.setAttribute("aria-label", nextLabel);
+                    themeBtn.setAttribute("data-bs-title", nextLabel);
+                    if (hasBootstrap() && window.bootstrap.Tooltip) {
+                        const tip = window.bootstrap.Tooltip.getInstance(themeBtn);
+                        if (tip && typeof tip.setContent === "function") {
+                            tip.setContent({ ".tooltip-inner": nextLabel });
+                        }
+                    }
                 }
             },
             clearInlineError = $outSec => {
@@ -2560,7 +2861,7 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
                         reloadBtn.type = "button";
                         reloadBtn.className = "reload-page-btn";
                         const iconEl = document.createElement("i");
-                        iconEl.className = "fas fa-rotate-right";
+                        iconEl.className = "fa-solid fa-rotate-right";
                         iconEl.setAttribute("aria-hidden", "true");
                         reloadBtn.appendChild(iconEl);
                         reloadBtn.appendChild(document.createTextNode("Reload Page"));
@@ -2586,8 +2887,68 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
                 const rawHash = window.location.hash;
                 if (!rawHash || !/^#[a-z0-9-]+-panel$/i.test(rawHash)) return;
                 const targetBtn = document.querySelector('#networkTestTabs button[data-bs-target="' + rawHash + '"]');
-                if (targetBtn && window.bootstrap && window.bootstrap.Tab) {
+                if (targetBtn && hasBootstrap() && window.bootstrap.Tab) {
                     window.bootstrap.Tab.getOrCreateInstance(targetBtn).show();
+                }
+            },
+            getHistory = () => {
+                try {
+                    const data = JSON.parse(localStorage.getItem(historyKey) || "[]");
+                    if (!Array.isArray(data)) return [];
+                    return data.filter(x => typeof x === "string" && x.trim().length > 0);
+                } catch (err) {
+                    return [];
+                }
+            },
+            renderHistory = () => {
+                let dl = document.getElementById(historyListId);
+                if (!dl) {
+                    dl = document.createElement("datalist");
+                    dl.id = historyListId;
+                    document.body.appendChild(dl);
+                }
+                const saved = getHistory();
+                const savedLower = saved.map(item => item.toLowerCase());
+                const combined = saved.concat(defaultHosts.filter(item => !savedLower.includes(item.toLowerCase())));
+                dl.textContent = "";
+                combined.forEach(val => {
+                    const opt = document.createElement("option");
+                    opt.value = val;
+                    dl.appendChild(opt);
+                });
+            },
+            saveHistory = rawVal => {
+                if (!rawVal || typeof rawVal !== "string") return;
+                const cleaned = rawVal.trim().replace(/^https?:\/\//i, "").replace(/\/.*$/, "").trim();
+                if (!cleaned || cleaned.length < 2 || cleaned.length > 250) return;
+                const next = getHistory().filter(x => x.toLowerCase() !== cleaned.toLowerCase());
+                next.unshift(cleaned);
+                try {
+                    localStorage.setItem(historyKey, JSON.stringify(next.slice(0, 30)));
+                } catch (err) {
+                    /* storage unavailable */
+                }
+                renderHistory();
+            },
+            fetchWithTimeout = (url, ms) => {
+                if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
+                    return fetch(url, { signal: AbortSignal.timeout(ms) });
+                }
+                const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+                const timer = controller ? setTimeout(() => controller.abort(), ms) : null;
+                return fetch(url, controller ? { signal: controller.signal } : undefined).finally(() => {
+                    if (timer !== null) clearTimeout(timer);
+                });
+            },
+            resolveClientIp = async (id, url, fallback) => {
+                const el = document.getElementById(id);
+                try {
+                    const res = await fetchWithTimeout(url, 4000);
+                    if (!res.ok) throw new Error("Network error");
+                    const data = await res.json();
+                    if (el) el.textContent = (data && typeof data.ip === "string" && data.ip.trim() !== "") ? data.ip.trim() : fallback;
+                } catch (err) {
+                    if (el) el.textContent = fallback;
                 }
             };
 
@@ -2612,326 +2973,328 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
         if (scrollBtn) {
             scrollBtn.addEventListener("click", evt => {
                 evt.preventDefault();
-                window.scrollTo({ top: 0, behavior: "smooth" });
+                if (prefersReducedMotion()) {
+                    window.scrollTo(0, 0);
+                } else {
+                    window.scrollTo({ top: 0, behavior: "smooth" });
+                }
             });
         }
 
         syncThemeUi(true);
+        initTooltips();
+        renderHistory();
         activateTabFromHash();
         window.addEventListener("hashchange", activateTabFromHash);
-
-        const fetchWithTimeout = (url, ms) => {
-            if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
-                return fetch(url, { signal: AbortSignal.timeout(ms) });
-            }
-            const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-            const timer = controller ? setTimeout(() => controller.abort(), ms) : null;
-            return fetch(url, controller ? { signal: controller.signal } : undefined).finally(() => {
-                if (timer !== null) clearTimeout(timer);
-            });
-        };
-
-        const resolveClientIp = async (id, url, fallback) => {
-            const el = document.getElementById(id);
-            try {
-                const res = await fetchWithTimeout(url, 4000);
-                if (!res.ok) throw new Error("Network error");
-                const data = await res.json();
-                if (el) el.textContent = (data && typeof data.ip === "string" && data.ip.trim() !== "") ? data.ip.trim() : fallback;
-            } catch (err) {
-                if (el) el.textContent = fallback;
-            }
-        };
 
         Promise.allSettled([
             resolveClientIp("clientIPv4", "https://api.ipify.org?format=json", "N/A"),
             resolveClientIp("clientIPv6", "https://api6.ipify.org?format=json", "N/A")
         ]);
 
-        $(document).on("click", ".reload-page-btn", () => {
-            window.location.reload();
-        });
-
-        $(".network-test-form").on("submit", async function (evt) {
-            evt.preventDefault();
-            const $form = $(this),
-                tabKey = String($form.attr("data-test-type") || $form.find("input[name=cmd]").val() || "default"),
-                $hostInput = $form.find("input[name=host]"),
-                hostVal = String($hostInput.val() || "").trim(),
-                $outSec = $form.closest(".tab-pane").find(".output-section"),
-                $outBox = $outSec.find(".output-box");
-            if (!hostVal) {
-                $outBox.text("");
-                showInlineError($outSec, "Host or IP address is required.", false);
-                $hostInput.trigger("focus");
-                return;
-            }
-            let cmdVal = String($form.find("input[name=cmd]").val() || "");
-            const ipVer = $form.find("select[name=ipversion]");
-            if (ipVer.length && "6" === ipVer.val()) cmdVal += "6";
-            abortTabRequest(tabKey);
-            const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-            if (controller) activeRequests.set(tabKey, controller);
-            setSubmitBusy($form, true);
-            syncLoader();
-            $outSec.removeClass("show");
-            clearInlineError($outSec);
-            $outBox.text("Running command...");
-            const isStreamCmd = ["ping", "ping6", "traceroute", "traceroute6", "mtr", "mtr6"].includes(cmdVal);
-            try {
-                const fd = new window.FormData();
-                fd.append("host", hostVal);
-                fd.append("cmd", cmdVal);
-                fd.append("csrf", String($form.find("input[name=csrf]").val() || ""));
-                const fetchOpts = { method: "POST", headers: { "X-Requested-With": "XMLHttpRequest" }, body: fd };
-                if (controller) fetchOpts.signal = controller.signal;
-                const res = await fetch(window.location.pathname, fetchOpts);
-                if (!res.ok) {
-                    const errText = await readErrorMessage(res);
+        $(document)
+            .on("click.lg", ".reload-page-btn", () => window.location.reload())
+            .on("keydown.lg", evt => {
+                if ((evt.ctrlKey || evt.metaKey) && "Enter" === evt.key) {
+                    const $activeForm = $(".tab-pane.active form");
+                    if ($activeForm.length && !$activeForm.find('button[type="submit"]').prop("disabled")) {
+                        evt.preventDefault();
+                        $activeForm.trigger("submit");
+                    }
+                    return;
+                }
+                if ("Escape" === evt.key) {
+                    const $activePane = $(".tab-pane.active");
+                    const $activeForm = $activePane.find("form");
+                    const tabKey = String($activeForm.attr("data-test-type") || "");
+                    if (tabKey && activeRequests.has(tabKey)) {
+                        abortTabRequest(tabKey);
+                        setSubmitBusy($activeForm, false);
+                    }
+                }
+            })
+            .on("submit.lg", ".network-test-form", async function (evt) {
+                evt.preventDefault();
+                const $form = $(this),
+                    tabKey = String($form.attr("data-test-type") || $form.find("input[name=cmd]").val() || "default"),
+                    $hostInput = $form.find("input[name=host]"),
+                    hostVal = String($hostInput.val() || "").trim(),
+                    $outSec = $form.closest(".tab-pane").find(".output-section"),
+                    $outBox = $outSec.find(".output-box");
+                if (!hostVal) {
                     $outBox.text("");
-                    showInlineError($outSec, errText, 403 === res.status);
+                    showInlineError($outSec, "Host or IP address is required.", false);
+                    $hostInput.trigger("focus");
                     return;
                 }
+                saveHistory(hostVal);
+                let cmdVal = String($form.find("input[name=cmd]").val() || "");
+                const ipVer = $form.find("select[name=ipversion]");
+                if (ipVer.length && "6" === ipVer.val()) cmdVal += "6";
+                abortTabRequest(tabKey);
+                const controller = typeof AbortController !== "undefined" ? new AbortController() : { signal: undefined, abort: () => {} };
+                const reqEntry = { controller: controller, jobId: "", csrf: String($form.find("input[name=csrf]").val() || "") };
+                activeRequests.set(tabKey, reqEntry);
+                setSubmitBusy($form, true);
+                connectingCount.add(tabKey);
+                syncLoader();
+                clearInlineError($outSec);
+                $outBox.text("Running command...");
                 $outSec.addClass("show");
-                $outBox.text("");
-                $("html,body").animate({ scrollTop: Math.max(0, $outSec.offset().top - 80) }, 250);
-                if (isStreamCmd && res.body && typeof res.body.getReader === "function") {
-                    const reader = res.body.getReader(),
-                        decoder = new window.TextDecoder(),
-                        boxDom = $outBox[0];
-                    while (true) {
-                        const { done, value } = await reader.read();
-                        if (done) break;
-                        const textChunk = decoder.decode(value, { stream: true });
-                        if (textChunk) {
-                            boxDom.appendChild(document.createTextNode(textChunk));
-                            boxDom.scrollTop = boxDom.scrollHeight;
-                        }
-                    }
-                    const tailChunk = decoder.decode();
-                    if (tailChunk) {
-                        boxDom.appendChild(document.createTextNode(tailChunk));
-                        boxDom.scrollTop = boxDom.scrollHeight;
-                    }
-                } else {
-                    const text = await res.text();
-                    $outBox.text(text);
-                }
-            } catch (err) {
-                if (err && "AbortError" === err.name) return;
-                $outBox.text("");
-                showInlineError($outSec, `Error: ${(err && err.message) ? err.message : "Unknown error"}`, false);
-            } finally {
-                if (!controller || activeRequests.get(tabKey) === controller) {
-                    activeRequests.delete(tabKey);
-                    setSubmitBusy($form, false);
-                    syncLoader();
-                }
-            }
-        });
-
-        $(".ajax-test-form").on("submit", async function (evt) {
-            evt.preventDefault();
-            const $form = $(this),
-                tabKey = String($form.attr("data-test-type") || $form.find("input[name=cmd]").val() || "ajax"),
-                $hostInput = $form.find("input[name=host]"),
-                hostVal = String($hostInput.val() || "").trim(),
-                cmdVal = String($form.find("input[name=cmd]").val() || ""),
-                csrfVal = String($form.find("input[name=csrf]").val() || ""),
-                $pane = $form.closest(".tab-pane"),
-                $outSec = $pane.find(".output-section"),
-                $resContainer = $pane.find(".ajax-result-container");
-            if (!hostVal) {
-                $resContainer.empty();
-                showInlineError($outSec, "Host or domain is required.", false);
-                $hostInput.trigger("focus");
-                return;
-            }
-            abortTabRequest(tabKey);
-            const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-            if (controller) activeRequests.set(tabKey, controller);
-            setSubmitBusy($form, true);
-            syncLoader();
-            clearInlineError($outSec);
-            $resContainer.html('<div class="loading-state" role="status"><i class="fas fa-spinner fa-spin" aria-hidden="true"></i>Memproses ' + escapeHtml("whois" === cmdVal ? "WHOIS" : "DNS") + " lookup untuk <strong>" + escapeHtml(hostVal) + "</strong>...</div>");
-            $outSec.addClass("show");
-            try {
-                const fd = new window.FormData();
-                fd.append("host", hostVal);
-                fd.append("cmd", cmdVal);
-                fd.append("csrf", csrfVal);
-                const fetchOpts = { method: "POST", headers: { "X-Requested-With": "XMLHttpRequest" }, body: fd };
-                if (controller) fetchOpts.signal = controller.signal;
-                const res = await fetch(window.location.pathname, fetchOpts);
-                if (!res.ok) {
-                    $resContainer.empty();
-                    showInlineError($outSec, await readErrorMessage(res), 403 === res.status);
-                    return;
-                }
-                const data = await res.json();
-                if ("whois" === cmdVal) {
-                    (function (whoisData, container) {
-                        let html = "";
-                        if (whoisData.error) {
-                            html = '<div class="alert-msg alert-error" role="alert">' + escapeHtml(whoisData.error) + "</div>";
-                        } else if (whoisData.parsed && whoisData.parsed.length) {
-                            html += '<div class="whois-result-card"><div class="whois-result-header"><i class="fas fa-circle-info" aria-hidden="true"></i> Informasi WHOIS untuk ' + escapeHtml(whoisData.host) + '</div><table class="whois-result-table"><tbody>';
-                            whoisData.parsed.forEach(function (item) {
-                                html += '<tr><td><i class="fas ' + safeFaIcon(item.icon) + '" aria-hidden="true"></i> ' + escapeHtml(item.key) + '<span class="whois-info-tip"><i class="fas fa-circle-question" aria-hidden="true"></i> ' + escapeHtml(item.info) + '</span></td><td>' + escapeHtml(item.value) + '</td></tr>';
-                            });
-                            html += '</tbody></table><button type="button" class="whois-raw-toggle" aria-expanded="false"><i class="fas fa-code" aria-hidden="true"></i> Raw WHOIS Data <i class="fas fa-chevron-down" aria-hidden="true"></i></button><pre class="whois-raw-box">' + escapeHtml(whoisData.raw || "") + '</pre></div>';
-                        } else {
-                            html += '<div class="whois-result-card"><div class="whois-result-header"><i class="fas fa-circle-info" aria-hidden="true"></i> Raw WHOIS untuk ' + escapeHtml(whoisData.host) + '</div><pre class="whois-raw-box show">' + escapeHtml(whoisData.raw || "No data returned.") + '</pre></div>';
-                        }
-                        container.innerHTML = html;
-                    })(data, $resContainer[0]);
-                } else if ("dnslookup" === cmdVal) {
-                    (function (dnsData, container) {
-                        let html = "";
-                        if (dnsData.error) {
-                            container.innerHTML = '<div class="alert-msg alert-error" role="alert">' + escapeHtml(dnsData.error) + "</div>";
+                const isStreamCmd = ["ping", "ping6", "traceroute", "traceroute6", "mtr", "mtr6"].includes(cmdVal);
+                const csrfVal = reqEntry.csrf;
+                try {
+                    if (isStreamCmd) {
+                        const initFd = new window.FormData();
+                        initFd.append("cmd", "stream_init");
+                        initFd.append("csrf", csrfVal);
+                        const initOpts = { method: "POST", headers: { "X-Requested-With": "XMLHttpRequest" }, body: initFd };
+                        if (controller.signal) initOpts.signal = controller.signal;
+                        const initRes = await fetch(window.location.pathname, initOpts);
+                        connectingCount.delete(tabKey);
+                        syncLoader();
+                        if (!initRes.ok) {
+                            $outBox.text("");
+                            showInlineError($outSec, await readErrorMessage(initRes), 403 === initRes.status);
                             return;
                         }
-                        const records = dnsData.records || {};
-                        const errors = dnsData.errors || {};
+                        const initData = await initRes.json();
+                        if (!initData || typeof initData.job !== "string" || !/^[a-f0-9]{32}$/.test(initData.job)) {
+                            $outBox.text("");
+                            showInlineError($outSec, "Unable to initialize real-time stream.", false);
+                            return;
+                        }
+                        reqEntry.jobId = initData.job;
+                        $outBox.text("");
+                        scrollToTopPos($outSec.offset().top - 80);
+
+                        const runFd = new window.FormData();
+                        runFd.append("host", hostVal);
+                        runFd.append("cmd", cmdVal);
+                        runFd.append("csrf", csrfVal);
+                        runFd.append("job", initData.job);
+                        let runnerError = "";
+                        let runnerStatus = 0;
+                        let runnerFailed = false;
+                        const runPromise = fetch(window.location.pathname, { method: "POST", headers: { "X-Requested-With": "XMLHttpRequest" }, body: runFd })
+                            .then(async r => {
+                                if (!r.ok) {
+                                    runnerFailed = true;
+                                    runnerStatus = r.status;
+                                    runnerError = await readErrorMessage(r);
+                                }
+                            })
+                            .catch(e => {
+                                if (!e || "AbortError" !== e.name) {
+                                    runnerFailed = true;
+                                    runnerError = (e && e.message) ? e.message : "Network error";
+                                }
+                            });
+
+                        const boxDom = $outBox[0];
+                        let offset = 0;
+                        let done = false;
+                        while (!done && !(controller.signal && controller.signal.aborted)) {
+                            if (runnerFailed) {
+                                $outBox.text("");
+                                showInlineError($outSec, runnerError || "Command failed.", 403 === runnerStatus);
+                                break;
+                            }
+                            const pollFd = new window.FormData();
+                            pollFd.append("cmd", "stream_poll");
+                            pollFd.append("csrf", csrfVal);
+                            pollFd.append("job", initData.job);
+                            pollFd.append("offset", String(offset));
+                            const pollOpts = { method: "POST", headers: { "X-Requested-With": "XMLHttpRequest" }, body: pollFd };
+                            if (controller.signal) pollOpts.signal = controller.signal;
+                            const pollRes = await fetch(window.location.pathname, pollOpts);
+                            if (!pollRes.ok) {
+                                showInlineError($outSec, await readErrorMessage(pollRes), 403 === pollRes.status);
+                                break;
+                            }
+                            const pollData = await pollRes.json();
+                            if (pollData && typeof pollData.chunk === "string" && pollData.chunk.length > 0) {
+                                boxDom.appendChild(document.createTextNode(pollData.chunk));
+                                boxDom.scrollTop = boxDom.scrollHeight;
+                            }
+                            if (pollData && typeof pollData.offset === "number") {
+                                offset = pollData.offset;
+                            }
+                            if (pollData && true === pollData.done) {
+                                done = true;
+                                break;
+                            }
+                            await new Promise(resolve => setTimeout(resolve, 300));
+                        }
+                        if (!(controller.signal && controller.signal.aborted)) {
+                            await runPromise;
+                        }
+                    } else {
+                        const fd = new window.FormData();
+                        fd.append("host", hostVal);
+                        fd.append("cmd", cmdVal);
+                        fd.append("csrf", csrfVal);
+                        const fetchOpts = { method: "POST", headers: { "X-Requested-With": "XMLHttpRequest" }, body: fd };
+                        if (controller.signal) fetchOpts.signal = controller.signal;
+                        const res = await fetch(window.location.pathname, fetchOpts);
+                        connectingCount.delete(tabKey);
+                        syncLoader();
+                        if (!res.ok) {
+                            const errText = await readErrorMessage(res);
+                            $outBox.text("");
+                            showInlineError($outSec, errText, 403 === res.status);
+                            return;
+                        }
+                        $outBox.text(await res.text());
+                        scrollToTopPos($outSec.offset().top - 80);
+                    }
+                } catch (err) {
+                    if (err && "AbortError" === err.name) return;
+                    $outBox.text("");
+                    showInlineError($outSec, `Error: ${(err && err.message) ? err.message : "Unknown error"}`, false);
+                } finally {
+                    connectingCount.delete(tabKey);
+                    if (activeRequests.get(tabKey) === reqEntry) {
+                        activeRequests.delete(tabKey);
+                        setSubmitBusy($form, false);
+                    }
+                    syncLoader();
+                }
+            })
+            .on("submit.lg", ".ajax-test-form", async function (evt) {
+                evt.preventDefault();
+                const $form = $(this),
+                    tabKey = String($form.attr("data-test-type") || $form.find("input[name=cmd]").val() || "ajax"),
+                    $hostInput = $form.find("input[name=host]"),
+                    hostVal = String($hostInput.val() || "").trim(),
+                    cmdVal = String($form.find("input[name=cmd]").val() || ""),
+                    csrfVal = String($form.find("input[name=csrf]").val() || ""),
+                    $pane = $form.closest(".tab-pane"),
+                    $outSec = $pane.find(".output-section"),
+                    $resContainer = $pane.find(".ajax-result-container");
+                if (!hostVal) {
+                    $resContainer.empty();
+                    showInlineError($outSec, "Host or domain is required.", false);
+                    $hostInput.trigger("focus");
+                    return;
+                }
+                saveHistory(hostVal);
+                abortTabRequest(tabKey);
+                const controller = typeof AbortController !== "undefined" ? new AbortController() : { signal: undefined, abort: () => {} };
+                const reqEntry = { controller: controller, jobId: "", csrf: csrfVal };
+                activeRequests.set(tabKey, reqEntry);
+                setSubmitBusy($form, true);
+                connectingCount.add(tabKey);
+                syncLoader();
+                clearInlineError($outSec);
+                $resContainer.html('<div class="loading-state" role="status"><i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i>Memproses ' + escapeHtml("whois" === cmdVal ? "WHOIS" : "DNS") + " lookup untuk <strong>" + escapeHtml(hostVal) + "</strong>...</div>");
+                $outSec.addClass("show");
+                try {
+                    const fd = new window.FormData();
+                    fd.append("host", hostVal);
+                    fd.append("cmd", cmdVal);
+                    fd.append("csrf", csrfVal);
+                    const fetchOpts = { method: "POST", headers: { "X-Requested-With": "XMLHttpRequest" }, body: fd };
+                    if (controller.signal) fetchOpts.signal = controller.signal;
+                    const res = await fetch(window.location.pathname, fetchOpts);
+                    connectingCount.delete(tabKey);
+                    syncLoader();
+                    if (!res.ok) {
+                        $resContainer.empty();
+                        showInlineError($outSec, await readErrorMessage(res), 403 === res.status);
+                        return;
+                    }
+                    const data = await res.json();
+                    if ("whois" === cmdVal) {
+                        let html = "";
+                        if (data.error) {
+                            html = '<div class="alert-msg alert-error" role="alert">' + escapeHtml(data.error) + "</div>";
+                        } else if (data.parsed && data.parsed.length) {
+                            html += '<div class="whois-result-card"><div class="whois-result-header"><i class="fa-solid fa-circle-info" aria-hidden="true"></i> Informasi WHOIS untuk ' + escapeHtml(data.host) + '</div><table class="whois-result-table"><tbody>';
+                            data.parsed.forEach(item => {
+                                html += '<tr><td><i class="fa-solid fa-fw ' + safeFaIcon(item.icon) + '" aria-hidden="true"></i> ' + escapeHtml(item.key) + '<span class="whois-info-tip"><i class="fa-solid fa-circle-question" aria-hidden="true"></i> ' + escapeHtml(item.info) + '</span></td><td>' + escapeHtml(item.value) + '</td></tr>';
+                            });
+                            html += '</tbody></table><button type="button" class="whois-raw-toggle" aria-expanded="false"><i class="fa-solid fa-code" aria-hidden="true"></i> Raw WHOIS Data <i class="fa-solid fa-chevron-down" aria-hidden="true"></i></button><pre class="whois-raw-box">' + escapeHtml(data.raw || "") + '</pre></div>';
+                        } else {
+                            html += '<div class="whois-result-card"><div class="whois-result-header"><i class="fa-solid fa-circle-info" aria-hidden="true"></i> Raw WHOIS untuk ' + escapeHtml(data.host) + '</div><pre class="whois-raw-box show">' + escapeHtml(data.raw || "No data returned.") + '</pre></div>';
+                        }
+                        $resContainer[0].innerHTML = html;
+                    } else if ("dnslookup" === cmdVal) {
+                        if (data.error) {
+                            $resContainer[0].innerHTML = '<div class="alert-msg alert-error" role="alert">' + escapeHtml(data.error) + "</div>";
+                            return;
+                        }
+                        const records = data.records || {};
+                        const errors = data.errors || {};
                         const summary = [];
-                        ["A", "AAAA", "NS", "MX", "SOA", "TXT"].forEach(function (type) {
+                        let html = "";
+                        ["A", "AAAA", "NS", "MX", "SOA", "TXT"].forEach(type => {
                             const icon = safeFaIcon(recordIcons[type] || "fa-question"),
                                 list = Array.isArray(records[type]) ? records[type] : [],
                                 count = list.length,
                                 typeErr = typeof errors[type] === "string" ? errors[type].trim() : "";
                             summary.push({ type: type, count: count });
                             const headerClass = "dns-header-" + safeClassToken(type);
-                            html += '<div class="dns-result-card"><div class="dns-type-header ' + headerClass + '"><i class="fas ' + icon + '" aria-hidden="true"></i> ' + type + ' Records <span class="dns-type-badge">' + count + " record" + (1 !== count ? "s" : "") + "</span></div>";
+                            html += '<div class="dns-result-card"><div class="dns-type-header ' + headerClass + '"><i class="fa-solid ' + icon + '" aria-hidden="true"></i> ' + type + ' Records <span class="dns-type-badge">' + count + " record" + (1 !== count ? "s" : "") + "</span></div>";
                             if (typeErr !== "") {
-                                html += '<div class="dns-error-banner" role="alert"><i class="fas fa-triangle-exclamation" aria-hidden="true"></i> ' + escapeHtml(typeErr) + "</div>";
+                                html += '<div class="dns-error-banner" role="alert"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> ' + escapeHtml(typeErr) + "</div>";
                             }
                             if (count > 0) {
-                                html += '<div class="dns-table-wrapper"><table class="dns-record-table"><thead><tr><th><i class="fas fa-hashtag" aria-hidden="true"></i> Name</th><th><i class="fas fa-clock" aria-hidden="true"></i> TTL</th><th><i class="fas fa-tag" aria-hidden="true"></i> Type</th><th><i class="fas fa-align-left" aria-hidden="true"></i> Value</th></tr></thead><tbody>';
-                                list.forEach(function (rec) {
+                                html += '<div class="dns-table-wrapper"><table class="dns-record-table"><thead><tr><th><i class="fa-solid fa-hashtag" aria-hidden="true"></i> Name</th><th><i class="fa-solid fa-clock" aria-hidden="true"></i> TTL</th><th><i class="fa-solid fa-tag" aria-hidden="true"></i> Type</th><th><i class="fa-solid fa-align-left" aria-hidden="true"></i> Value</th></tr></thead><tbody>';
+                                list.forEach(rec => {
                                     const badgeClass = "dns-badge-" + safeClassToken(rec.type);
                                     html += "<tr><td>" + escapeHtml(rec.name) + "</td><td>" + escapeHtml(rec.ttl) + '</td><td><span class="dns-badge ' + badgeClass + '">' + escapeHtml(rec.type) + "</span></td><td>" + escapeHtml(rec.value) + "</td></tr>";
                                 });
                                 html += "</tbody></table></div>";
                             } else if (typeErr === "") {
-                                html += '<div class="dns-no-records"><i class="fas fa-circle-info" aria-hidden="true"></i> Tidak ada record ' + type + " yang ditemukan</div>";
+                                html += '<div class="dns-no-records"><i class="fa-solid fa-circle-info" aria-hidden="true"></i> Tidak ada record ' + type + " yang ditemukan</div>";
                             }
                             html += "</div>";
                         });
                         html += '<div class="dns-summary-bar">';
-                        summary.forEach(function (s) {
-                            html += '<span class="dns-summary-badge ' + (s.count > 0 ? "has-records" : "no-records") + '"><i class="fas ' + safeFaIcon(recordIcons[s.type] || "fa-question") + '" aria-hidden="true"></i> ' + s.type + ": " + s.count + "</span>";
+                        summary.forEach(s => {
+                            html += '<span class="dns-summary-badge ' + (s.count > 0 ? "has-records" : "no-records") + '"><i class="fa-solid ' + safeFaIcon(recordIcons[s.type] || "fa-question") + '" aria-hidden="true"></i> ' + s.type + ": " + s.count + "</span>";
                         });
                         html += "</div>";
-                        container.innerHTML = html;
-                    })(data, $resContainer[0]);
-                }
-                $("html,body").animate({ scrollTop: Math.max(0, $outSec.offset().top - 80) }, 300);
-            } catch (err) {
-                if (err && "AbortError" === err.name) return;
-                $resContainer.empty();
-                showInlineError($outSec, "Error: " + ((err && err.message) ? err.message : "Unknown error"), false);
-            } finally {
-                if (!controller || activeRequests.get(tabKey) === controller) {
-                    activeRequests.delete(tabKey);
-                    setSubmitBusy($form, false);
+                        $resContainer[0].innerHTML = html;
+                    }
+                    scrollToTopPos($outSec.offset().top - 80);
+                } catch (err) {
+                    if (err && "AbortError" === err.name) return;
+                    $resContainer.empty();
+                    showInlineError($outSec, "Error: " + ((err && err.message) ? err.message : "Unknown error"), false);
+                } finally {
+                    connectingCount.delete(tabKey);
+                    if (activeRequests.get(tabKey) === reqEntry) {
+                        activeRequests.delete(tabKey);
+                        setSubmitBusy($form, false);
+                    }
                     syncLoader();
                 }
-            }
-        });
-
-        $(document).on("click", ".whois-raw-toggle", function () {
-            const $btn = $(this),
-                $rawBox = $btn.next(".whois-raw-box");
-            $rawBox.toggleClass("show");
-            $btn.attr("aria-expanded", $rawBox.hasClass("show") ? "true" : "false");
-            $btn.find("i.fa-chevron-down, i.fa-chevron-up").toggleClass("fa-chevron-down fa-chevron-up");
-        });
-
-        $(".reset-tab-btn").on("click", function () {
-            const $pane = $(this).closest(".tab-pane"),
-                $form = $pane.find("form"),
-                tabKey = String($form.attr("data-test-type") || $form.find("input[name=cmd]").val() || "");
-            if (tabKey) abortTabRequest(tabKey);
-            if ($form[0]) {
-                $form[0].reset();
-                setSubmitBusy($form, false);
-            }
-            const $outSec = $pane.find(".output-section");
-            $outSec.removeClass("show");
-            clearInlineError($outSec);
-            $pane.find(".output-box").text("");
-            $pane.find(".ajax-result-container").empty();
-        });
-    })();
-
-    (function () {
-        var id = "domain_history_list", dl = document.getElementById(id);
-        if (!dl) {
-            dl = document.createElement("datalist");
-            dl.id = id;
-            document.body.appendChild(dl);
-        }
-        var defs = ["google.com", "cloudflare.com", "github.com", "orion.net.id", "alsyundawy.com", "8.8.8.8", "1.1.1.1", "9.9.9.9"];
-        function getH() {
-            try {
-                var data = JSON.parse(localStorage.getItem("lg_history") || "[]");
-                if (!Array.isArray(data)) return [];
-                return data.filter(function (x) { return typeof x === "string" && x.trim().length > 0; });
-            } catch (e) {
-                return [];
-            }
-        }
-        function saveH(v) {
-            if (!v || typeof v !== "string") return;
-            v = v.trim().replace(/^https?:\/\//i, "").replace(/\/.*$/, "").trim();
-            if (!v || v.length < 2 || v.length > 250) return;
-            var h = getH();
-            h = h.filter(function (x) { return x.toLowerCase() !== v.toLowerCase(); });
-            h.unshift(v);
-            if (h.length > 30) h = h.slice(0, 30);
-            try { localStorage.setItem("lg_history", JSON.stringify(h)); } catch (e) { }
-            render();
-        }
-        function render() {
-            var h = getH();
-            var comb = h.concat(defs.filter(function (x) {
-                return !h.map(function (i) { return i.toLowerCase(); }).includes(x.toLowerCase());
-            }));
-            dl.innerHTML = "";
-            comb.forEach(function (v) {
-                var o = document.createElement("option");
-                o.value = v;
-                dl.appendChild(o);
-            });
-        }
-        function attachList() {
-            var inputs = document.querySelectorAll("form input[type=text], form input[name=host], form input[name=domain]");
-            inputs.forEach(function (i) {
-                if (i) {
-                    if (!i.getAttribute("list")) {
-                        i.setAttribute("list", id);
-                    }
-                    i.setAttribute("autocomplete", "off");
+            })
+            .on("click.lg", ".whois-raw-toggle", function () {
+                const $btn = $(this),
+                    $rawBox = $btn.next(".whois-raw-box");
+                $rawBox.toggleClass("show");
+                $btn.attr("aria-expanded", $rawBox.hasClass("show") ? "true" : "false");
+                $btn.find("i.fa-chevron-down, i.fa-chevron-up").toggleClass("fa-chevron-down fa-chevron-up");
+            })
+            .on("click.lg", ".reset-tab-btn", function () {
+                const $pane = $(this).closest(".tab-pane"),
+                    $form = $pane.find("form"),
+                    tabKey = String($form.attr("data-test-type") || $form.find("input[name=cmd]").val() || "");
+                if (tabKey) abortTabRequest(tabKey);
+                if ($form[0]) {
+                    $form[0].reset();
+                    setSubmitBusy($form, false);
                 }
+                const $outSec = $pane.find(".output-section");
+                $outSec.removeClass("show");
+                clearInlineError($outSec);
+                $pane.find(".output-box").text("");
+                $pane.find(".ajax-result-container").empty();
             });
-        }
-        render();
-        attachList();
-        if (document.readyState === "loading") {
-            document.addEventListener("DOMContentLoaded", attachList);
-        }
-        document.addEventListener("submit", function (e) {
-            var f = e.target;
-            if (!f) return;
-            var inputs = f.querySelectorAll("input[name=host], input[name=domain], input[name=commonName], input[name=keyword], input[name=subnet], input[name=ipv4_subnet], input[name=ipv6_subnet], input[type=text]");
-            inputs.forEach(function (i) {
-                if (i && i.value) {
-                    saveH(i.value);
-                }
-            });
-        }, true);
-    })();
+    })(window.jQuery);
     </script>
 </body>
 </html>

@@ -9,54 +9,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.1.4] - 2026-12-29
 
+### Real-Time Streaming
+
+- Implemented proxy-proof real-time streaming for `ping`, `ping6`, `traceroute`, `traceroute6`, `mtr`, and `mtr6` via session-bound CSPRNG temp-job endpoints (`stream_init`, `stream_poll`, `stream_stop`) with `/^[a-f0-9]{32}$/` validation, `$_SESSION['lg_jobs']` ownership checks (IDOR-safe), `chmod 0600` temp files, atomic `LOCK_EX` appends, `90s` GC, and `SIGTERM`/`SIGKILL` termination (`250ms` select timeout) on `Reset`/`Esc`.
+- Preserved backward-compatible direct `text/plain` streaming when `job=` is omitted, fixing `ob_end_clean()` order (moved before banner output) and adding `apache_setenv('no-gzip', '1')`, `@ini_set('zlib.output_compression', '0')`, `@ini_set('implicit_flush', '1')`, `ob_implicit_flush(true)`, `Cache-Control: no-transform`, guarded `ob_flush()` + `flush()`, Linux `stdbuf -oL -eL` wrapping, and `connection_aborted()` cleanup.
+
 ### Security (OWASP Top 10:2025 & CWE)
 
-- **CSP Nonce Enforcement:** Replaced `'unsafe-inline'` in `script-src` with a per-request cryptographic CSP nonce (`base64_encode(random_bytes(16))`), emitted on all executable `<script>` elements. Conditionalized `upgrade-insecure-requests` to HTTPS requests only so plain HTTP localhost/LAN deployments remain intact.
-- **Download Handler Hardening:** Fixed `realpath()` directory prefix bypass by requiring trailing `DIRECTORY_SEPARATOR` (`CWE-22`). Replaced extension denylist with strict allowlist (`bin`, `zip`, `dat`, `test`, `img`, `iso`). Sanitized `Content-Disposition` filenames against header injection, blocked null bytes and dotfiles, and capped dynamic stream fallback at `MAX_DYNAMIC_DOWNLOAD_MB = 2048` with `PHP_INT_MAX` overflow guard (`CWE-770`).
-- **SSRF & Option-Injection Defense (`validateHost()`):** Rejected leading `-` option prefixes and blocked private, loopback, link-local (`169.254.169.254`), reserved IP ranges, `localhost`, `.local`, and `.internal` hostnames unless `$allowPrivateTargets = true` is explicitly configured (`OWASP A01:2025` / `CWE-918`).
-- **Reverse-Proxy TLS Detection (`isHttpsRequest()`):** Replaced raw substring matching for Cloudflare `CF-Visitor` with safe `json_decode()`, tightened RFC 7239 `Forwarded` `proto=https` regex to token boundaries, and safely cast `SERVER_PORT`.
-- **Transport & Information Exposure Headers:** Added `Cross-Origin-Opener-Policy: same-origin`, removed `X-Powered-By` via `header_remove()`, and aligned `<meta name="referrer">` with HTTP `Referrer-Policy: strict-origin-when-cross-origin` (`OWASP A02:2025` / `CWE-200`).
-- **Session Concurrency & POST Content-Type Race:** Released PHP session locks via `session_write_close()` prior to blocking `proc_open()` network calls, and returned structured JSON errors for AJAX (`whois`, `dnslookup`) CSRF/validation failures.
-- **Error Page Hardening (`400.html`–`504.html`):** Removed inline `onclick="safeNavigateBack()"` handlers across all 8 error pages in favor of `addEventListener`, replaced bypassable `document.referrer.includes(host)` checks with strict `new URL(document.referrer).host === window.location.host` verification.
-- **Runtime PHP2Shell Advisory (`CVE-2026-109618` / `CVE-2026-109619`):** Documented that `session.upload_progress.enabled` is `PHP_INI_PERDIR` (must be disabled in `php.ini` / `.user.ini` alongside upgrading PHP to `8.2.35+`, `8.3.36+`, `8.4.27+`, or `8.5.12+`).
+- Replaced `'unsafe-inline'` in `script-src` with a per-request CSP nonce (`base64_encode(random_bytes(16))`) on all 3 executable `<script>` elements; conditionalized `upgrade-insecure-requests` and HSTS to HTTPS requests only.
+- Hardened download handler with trailing `DIRECTORY_SEPARATOR` check (`CWE-22`), strict `ALLOWED_DOWNLOAD_EXTENSIONS` allowlist (`bin`, `zip`, `dat`, `test`, `img`, `iso`), dotfile/null-byte blocking, sanitized `Content-Disposition` filenames, `MAX_DYNAMIC_DOWNLOAD_MB = 2048`, and `PHP_INT_MAX` overflow guard (`CWE-770`).
+- Hardened `validateHost()` against leading `-` flags, private/reserved/loopback/link-local IPs, `localhost`, `.local`, and `.internal` unless `$allowPrivateTargets = true` (`A01:2025` / `CWE-918`).
+- Hardened `isHttpsRequest()` with `json_decode()` for `CF-Visitor`, token-boundary RFC 7239 `Forwarded` regex, and strict `SERVER_PORT` string check.
+- Added `Cross-Origin-Opener-Policy: same-origin`, `header_remove('X-Powered-By')`, aligned `Referrer-Policy: strict-origin-when-cross-origin`, and `session_write_close()` before blocking `proc_open()` calls; returned JSON errors for AJAX (`whois`, `dnslookup`, stream control) failures.
+- Hardened `400.html`–`504.html`: removed inline `onclick`, renamed `backBtn` → `back-btn`, enforced strict `new URL(document.referrer).host === window.location.host` checks, and added `viewport-fit=cover`, `overflow-x: clip`, and `100dvh`.
+- Documented PHP2Shell (`CVE-2026-109618` / `CVE-2026-109619`) runtime upgrade requirement (`8.2.35+`, `8.3.36+`, `8.4.27+`, `8.5.12+` and `session.upload_progress.enabled = 0` in `php.ini`).
 
-### Performance, Core Web Vitals & Dead Code Removal
+### Dependencies, Frontend & Original UI Preserved
 
-- **Eliminated Dead Assets:** Removed unused PureCSS 3.0.0 CDN stylesheet, unused `Montserrat` and `Roboto` Google Font families, unused `cdnjs.cloudflare.com` `dns-prefetch`/`preconnect`/CSP entries, and dead `.btn-green` CSS selector.
-- **LCP & CLS Optimization:** Added `<link rel="preload" as="image" href="hero-lg.webp" fetchpriority="high">`, removed `loading="lazy"` from above-the-fold header logo, and added explicit `width="39" height="36"` and `width="220" height="204"` attributes matching `lg-logo.webp` (`456×423`).
-- **Streaming Layout Thrash Fix:** Replaced per-chunk jQuery page scroll animation inside `network-test-form` streaming reader with a single initial scroll plus container `scrollTop = scrollHeight`, and flushed trailing multibyte UTF-8 bytes via `decoder.decode()`.
-- **Dead Runtime Config Cleanup:** Removed ineffective runtime `@ini_set()` calls for `PHP_INI_SYSTEM` directives (`realpath_cache_*`, `opcache.*`) and documented them accurately for `php.ini`.
-- **WHOIS Parser Optimization:** Replaced `explode(':', $line, 2)` with `strpos()`/`substr()` to reduce intermediate allocations.
+- Upgraded CDN assets with live SHA-384 SRI hashes: `bootstrap@5.3.9` (CSS/JS), `@fortawesome/fontawesome-free@7.3.1` (CSS), and `jquery@4.1.0` (JS).
+- Optimized **Bootstrap 5.3.9** (`data-bs-theme` SSR + sync, `Tooltip` on `#themeToggle`/`#scrollToTop`, temporary `.spinner-border-sm` inside submit button while busy, URL hash `Tab` activation, local `.min-w-0`), **jQuery 4.1.0** (single consolidated `.lg` delegated IIFE, per-tab `AbortController`, HTTP `403` `Reload Page` button, `prefers-reduced-motion` guard, `Ctrl/Cmd+Enter` submit, `Esc` abort), and **Font Awesome 7.3.1** (canonical `fa-solid` prefixes, `fa-fw` table alignment, FA7 icon names `fa-location-dot`, `fa-circle-question`, `fa-circle-info`) without altering the original visual layout.
+- Removed dead assets and code: `purecss@3.0.0`, unused `Montserrat`/`Roboto` fonts, unused `cdnjs.cloudflare.com` preconnect/CSP entries, dead `.btn-green` CSS, dead `$tab['link']` branch, unused `SearchAction` schema, and ineffective `PHP_INI_SYSTEM` `@ini_set()` calls.
+- Added safe `cli-server` static asset router and Darwin/BSD native `ping`/`ping6`/`traceroute`/`traceroute6` flag detection; optimized WHOIS parsing (`strpos`/`substr`); added `hero-lg.webp` preload, explicit logo `width`/`height`, SEO metadata fixes (`$metaDescription`, `dateModified`, `php-looking-glass.png`, `og:image` `1134×909`, `hreflang="x-default"`, `site.webmanifest`), and WCAG 2.2 AA contrast + `320px`–`3840px` responsive refinements.
 
-### SEO 2026 & Structured Data
+### CI, Static Analysis & Release Parity
 
-- Fixed double-escaping in `$metaDescription` (escape only at HTML attribute echo points).
-- Pinned JSON-LD `dateModified` to `APP_UPDATED` instead of runtime `date('Y-m-d')`.
-- Fixed non-existent `screenshot.png` reference in `SoftwareApplication` schema to `php-looking-glass.png`.
-- Removed unused `SearchAction` (`/?q=...`) from `WebSite` schema.
-- Corrected `og:image:width` / `og:image:height` to actual `social-share-image.png` dimensions (`1134×909`).
-- Added `hreflang="x-default"` alternate and switched favicon/manifest URLs to relative paths for subdirectory deployments.
-- Populated `site.webmanifest` with application metadata (`name`, `short_name`, `description`, `start_url`, `theme_color`, `background_color`).
-
-### Accessibility (WCAG 2.2 AA/AAA) & Responsive Design (VGA–4K)
-
-- Added missing `role="tablist"` / `aria-label` on `#networkTestTabs` and `role="presentation"` on tab `<li>` items.
-- Added `aria-live="polite"` on terminal output boxes, `role="alert"` on error banners, `aria-pressed` sync on `#themeToggle`, `aria-expanded` sync on `.whois-raw-toggle`, skip-to-main-content link, `:focus-visible` outlines, `scroll-margin-top`, and `prefers-reduced-motion` support.
-- Upgraded semantic heading hierarchy (`h1` → `h2` → `h3`) without altering visual styling.
-- Darkened bright gradient stops across download buttons, WHOIS header/toggle, and DNS badges/headers so every foreground/background pair empirically passes WCAG 2.2 AA (`4.63:1`–`10.36:1`; error pages `4.73:1`–`17.85:1`).
-- Fixed iOS Safari auto-zoom (`font-size: 16px` on mobile form inputs), raised mobile typography readability floor, enforced `44px` mobile touch targets, wired `var(--safe-*)` tokens, added `3840px` 4K, `430px`, `393px`, `360px`, `320px`, and landscape mobile media queries, and hardened all 8 error pages with `viewport-fit=cover`, `overflow-x: clip`, and `100dvh`.
-
-### Compatibility, Client JS & Repository Hygiene
-
-- Added safe `PHP_SAPI === 'cli-server'` static asset pass-through router (confined to `__DIR__ . DIRECTORY_SEPARATOR`, blocking dotfiles and `.php`).
-- Added Darwin/BSD native flag selection for `ping`, `ping6`, `traceroute`, and `traceroute6`.
-- Hardened client JS and menu/button orchestration: unified streaming and AJAX IIFEs with a shared per-tab `AbortController` map (aborting in-flight requests on re-submit and `Reset` while ignoring `AbortError`), disabled submit buttons with `aria-busy="true"` while running, added inline delegated `Reload Page` recovery button on HTTP `403`, synced `document.documentElement.style.colorScheme` and `<meta name="theme-color">` on theme toggle, activated tabs from URL hash (`#whois-panel`, `#dnslookup-panel`, etc.), defaulted `whois` to active when all CLI tools are disabled, removed dead `$tab['link']` branch, replaced blocking `alert()` calls with inline error banners, added `AbortController` fallback for `AbortSignal.timeout()`, validated `data.ip` payloads, surfaced `dnslookup` per-type errors in the UI, allowlisted dynamic FA icons & CSS tokens, wrapped theme `localStorage` writes in `try/catch`, and added passive scroll listener.
-- Upgraded CDN dependencies with live OpenSSL SHA-384 SRI hashes: `bootstrap@5.3.9` (CSS/JS), `@fortawesome/fontawesome-free@7.3.1` (CSS), and `jquery@4.1.0` (JS). Replaced legacy FA5 aliases (`fa-map-marker-alt`, `fa-question-circle`, `fa-info-circle`) with FA7 names (`fa-location-dot`, `fa-circle-question`, `fa-circle-info`), added local `.min-w-0 { min-width: 0; }` (absent in Bootstrap 5.3.9), and aligned `.nav-item-theme` top-right on mobile wrapping.
-- Resolved all 11 Psalm `6.20.1` strict-analysis errors in `index.php` (cli-server URI check, `SERVER_PORT` check, `CF-Visitor` mixed typing, `apache_setenv` return check, and `SCRIPT_NAME` check) and fixed `htmlhint` `id-class-value` (`backBtn` → `back-btn`) across `400.html`–`504.html`.
-- Removed `.github/workflows/devskim.yml` and replaced it with `.github/workflows/trivy.yml` (`aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0` + `github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7`). Updated pinned 40-char SHAs across workflows (`super-linter/super-linter` → `v9.0.0`, `github/codeql-action` → `v4.39.7`, `actions/upload-pages-artifact` → `v5.0.1`, `actions/deploy-pages` → `v5.0.1`, top-level `permissions: {}` in `super-linter.yml`). Updated `.lycheeignore` (`https://x\.com/.*`) and `.mega-linter.yml` (`DISABLE_LINTERS: [COPYPASTE_JSCPD, SPELL_CSPELL, REPOSITORY_OSV_SCANNER]`).
-- Updated `README.md`, `README-ID.md`, `DOCNOTE.md`, `SECURITY.md`, `phpcs.xml`, `phpstan.neon`, `psalm.xml`, and `.php-cs-fixer.dist.php` to `1.1.4`; fixed broken `ALSYUNDAWY-LG-GITHUB-2026.php`, `blob/master/LICENSE`, non-existent `402.html`, `$siteUrlv4`/`$siteUrlv6`, and outdated line numbers in docs.
-- Added `.env.example` and updated `.gitignore` to exclude `.env`, `.env.local`, `.env.*.local`, and `.env.vm` (local dev URL `https://alsyundawy.test` stored in gitignored `.env`).
-- Exported 100% byte-for-byte parity release file `lg-github-1.1.4.php` (`161,969 B`, SHA-256 `7dfdd58dffec7ee61daa20c9fa456bc2229f67491aa5b0e3c80f49eb426e1ed7`).
+- Resolved all Psalm `6.20.1` strict-analysis errors (cli-server URI, `SERVER_PORT`, `CF-Visitor` mixed typing, `apache_setenv` return check, `SCRIPT_NAME`, and redundant `array_values()`).
+- Removed `.github/workflows/devskim.yml` and replaced it with `.github/workflows/trivy.yml` (`aquasecurity/trivy-action@v0.36.0`, pinned `version: v0.77.0`, SARIF upload via `github/codeql-action/upload-sarif@v4.39.7`).
+- Updated pinned 40-char SHAs (`super-linter` `v9.0.0`, `codeql-action` `v4.39.7`, `upload-pages-artifact`/`deploy-pages` `v5.0.1`), set top-level `permissions: {}` in `super-linter.yml`, updated `.lycheeignore` (`https://x\.com/.*`) and `.mega-linter.yml` (`DISABLE_LINTERS: [COPYPASTE_JSCPD, SPELL_CSPELL, REPOSITORY_OSV_SCANNER]`).
+- All 5 GitHub Actions workflows verified `success` (`Super-Linter`, `MegaLinter`, `CodeQL Advanced`, `Trivy Security Scan`, `Deploy Jekyll`) prior to release squash.
+- Added `.env.example` (gitignoring `.env` and `.env.vm`); synced `README.md`, `README-ID.md`, `DOCNOTE.md`, `SECURITY.md`, and PHP linter configs.
+- Exported byte-for-byte identical release file `lg-github-1.1.4.php` (`180,462 B`, SHA-256 `a0f8ecf44e641a2491942dea2acc9713ad5fbf1d24b6f42fa0a68e3ecd9a51b2`).
 
 ---
 
