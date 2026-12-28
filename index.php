@@ -314,11 +314,24 @@
  *       gradient stops for >= 4.5:1 AA contrast, added iOS 16px input font-size floor,
  *       readable mobile title floor, 44px mobile touch targets, 4K breakpoint, and
  *       landscape/sub-360px/393px/412px/430px safe-area refinements.
- *   - Client-Side JS Resilience:
+ *   - Client-Side JS Resilience & Menu/Button Audit:
  *     * Replaced blocking alert() calls with inline error banners, added AbortController
  *       fallback for AbortSignal.timeout(), validated client IP JSON payloads, surfaced
  *       dnslookup errors in UI, allowlisted dynamic CSS classes/icons, wrapped theme
- *       localStorage writes in try/catch, and synced theme-color meta tag on toggle.
+ *       localStorage writes in try/catch, and synced theme-color meta + color-scheme.
+ *     * Unified streaming and AJAX request orchestration with per-tab AbortController
+ *       cancellation, Reset abort support, submit-button busy locking (aria-busy),
+ *       inline Reload Page recovery button on HTTP 403, active tab fallback when CLI
+ *       tools are disabled, dead $tab['link'] removal, and URL hash tab activation.
+ *   - Dependencies, Static Analysis & UI Parity:
+ *     * Upgraded Bootstrap 5.3.8 -> 5.3.9, Font Awesome 6.7.2 -> 7.3.1, and
+ *       jQuery 3.7.1 -> 4.1.0 with live-verified OpenSSL SHA-384 SRI hashes.
+ *     * Replaced legacy FA5 icon aliases (fa-map-marker-alt, fa-question-circle,
+ *       fa-info-circle) with FA7 names (fa-location-dot, fa-circle-question,
+ *       fa-circle-info); added .min-w-0 utility and mobile .nav-item-theme alignment.
+ *     * Resolved all 11 Psalm 6.20.1 strict-analysis errors (cli-server URI check,
+ *       SERVER_PORT check, CF-Visitor mixed typing, apache_setenv return handling,
+ *       and SCRIPT_NAME check).
  *   - Exported 100% byte-for-byte parity release file lg-github-1.1.4.php.
  *   - Updated APP_VERSION to '1.1.4', APP_UPDATED to '2026-12-29'.
  *
@@ -329,7 +342,7 @@ declare(strict_types=1);
 
 if (PHP_SAPI === 'cli-server') {
     $rawReqUri = $_SERVER['REQUEST_URI'] ?? '';
-    $requestedPath = is_string($rawReqUri) ? parse_url($rawReqUri, PHP_URL_PATH) : false;
+    $requestedPath = $rawReqUri !== '' ? parse_url($rawReqUri, PHP_URL_PATH) : false;
     if (is_string($requestedPath) && $requestedPath !== '/' && $requestedPath !== '') {
         $baseName = basename($requestedPath);
         $realRoot = realpath(__DIR__);
@@ -395,7 +408,7 @@ function isHttpsRequest(): bool
     $https = $_SERVER['HTTPS'] ?? null;
     $isDirectHttps = is_string($https) && $https !== '' && strtolower($https) !== 'off';
     $port = $_SERVER['SERVER_PORT'] ?? null;
-    $isPort443 = (is_string($port) || is_int($port)) && (string) $port === '443';
+    $isPort443 = is_string($port) && $port === '443';
     $ssl = $_SERVER['HTTP_X_FORWARDED_SSL'] ?? null;
     $isXForwardedSsl = is_string($ssl) && strtolower($ssl) === 'on';
 
@@ -406,8 +419,16 @@ function isHttpsRequest(): bool
     $isProtoHttps = is_string($proto) && $proto !== '' && strtolower(trim(explode(',', $proto)[0])) === 'https';
 
     $cfVisitor = $_SERVER['HTTP_CF_VISITOR'] ?? null;
-    $cfDecoded = (is_string($cfVisitor) && $cfVisitor !== '') ? json_decode($cfVisitor, true) : null;
-    $isCfHttps = is_array($cfDecoded) && is_string($cfDecoded['scheme'] ?? null) && strtolower($cfDecoded['scheme']) === 'https';
+    $isCfHttps = false;
+    if (is_string($cfVisitor) && $cfVisitor !== '') {
+        /** @var mixed $cfDecoded */
+        $cfDecoded = json_decode($cfVisitor, true);
+        if (is_array($cfDecoded)) {
+            /** @var mixed $cfScheme */
+            $cfScheme = $cfDecoded['scheme'] ?? null;
+            $isCfHttps = is_string($cfScheme) && strtolower($cfScheme) === 'https';
+        }
+    }
 
     $forwarded = $_SERVER['HTTP_FORWARDED'] ?? null;
     $isForwardedHttps = is_string($forwarded) && preg_match('/(?:^|[;,\s])proto\s*=\s*"?https"?(?:[;,\s]|$)/i', $forwarded) === 1;
@@ -992,7 +1013,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET' && isset($_GET['download']))
     ob_implicit_flush(true);
 
     if (function_exists('apache_setenv')) {
-        @apache_setenv('no-gzip', '1');
+        $noGzipSet = @apache_setenv('no-gzip', '1');
+        if (!$noGzipSet) {
+            error_log('Looking Glass: apache_setenv(no-gzip, 1) returned false.');
+        }
     }
     @ini_set('zlib.output_compression', '0');
 
@@ -1407,8 +1431,8 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
     $siteNameSafe = sanitizeOutput($siteName);
     $siteUrlBase = rtrim($siteUrl, '/');
     $siteUrlSafe = sanitizeOutput($siteUrlBase);
-    /** @var string $scriptPath */
-    $scriptPath = (isset($_SERVER['SCRIPT_NAME']) && is_string($_SERVER['SCRIPT_NAME']) && $_SERVER['SCRIPT_NAME'] !== '') ? $_SERVER['SCRIPT_NAME'] : '/';
+    $rawScriptName = $_SERVER['SCRIPT_NAME'] ?? '';
+    $scriptPath = $rawScriptName !== '' ? $rawScriptName : '/';
 
     // Meta description (raw text; escape only at HTML attribute echo points)
     $metaDescription = sprintf(
@@ -1491,8 +1515,8 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
     <link rel="preload" as="image" href="hero-lg.webp" fetchpriority="high">
 
     <!-- Styles (CDN) with verified SHA-384 SRI -->
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-sRIl4kxILFvY47J16cr9ZwB07vP4J8+LH7qKQnuqkuIAvNWLzeN8tE5YBujZqJLB" crossorigin="anonymous">
-    <link href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.7.2/css/all.min.css" rel="stylesheet" integrity="sha384-nRgPTkuX86pH8yjPJUAFuASXQSSl2/bBUiNV47vSYpKFxHJhbcrGnmlYpYJMeD7a" crossorigin="anonymous">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-yEPZ7jP9S0QKiUQ0m3jjsO4ProIW7wvR9gXkI7JOGa2XVsw53Yke2bsdkBbjmmiX" crossorigin="anonymous">
+    <link href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@7.3.1/css/all.min.css" rel="stylesheet" integrity="sha384-qrALq7+6jBOZIQsNnT6xGkMDru64qD6uTlDra39xrt2SoXl4pO3FX6Roz/RpR/BS" crossorigin="anonymous">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
 
     <?php
@@ -1739,6 +1763,7 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
     }
     html { scroll-behavior: smooth; }
     .skip-link { background: var(--color-primary); color: #fff; font-weight: 700; left: 8px; padding: 8px 14px; position: fixed; top: 8px; z-index: 10000; border-radius: 4px; text-decoration: none; }
+    .min-w-0 { min-width: 0; }
     :focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
     a, button, input, select, .tab-pane { scroll-margin-top: 72px; }
     body {
@@ -1866,13 +1891,17 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
     .action-btn-primary:hover { transform: translateY(-1px); filter: brightness(1.08); }
     .action-btn-reset { background: #b91c1c; box-shadow: 0 3px 10px rgba(185,28,28,.3); color: var(--color-white); }
     .action-btn-reset:hover { filter: brightness(1.08); transform: translateY(-1px); }
+    .action-btn:disabled { cursor: not-allowed; filter: none; opacity: 0.65; transform: none; }
     .output-section { display: none; margin-top: 1.2rem; }
     .output-section.show { display: block; }
     .output-box { background: #0d1117; border-radius: var(--border-radius); color: #e6edf3; font-family: var(--font-mono); font-size: 0.75rem; max-height: 550px; overflow-y: auto; overflow-x: auto; padding: 1.2rem; white-space: pre-wrap; word-wrap: break-word; overflow-wrap: anywhere; }
     .alert-msg { border-radius: 5px; font-size: 0.8rem; font-weight: 600; margin: 0.8rem 0; padding: 0.8rem; }
     .alert-error { background: #fee2e2; border: 1px solid #fca5a5; color: #991b1b; }
     .alert-error--hidden { display: none; }
+    .reload-page-btn { align-items: center; background: #991b1b; border: none; border-radius: 4px; color: #fff; cursor: pointer; display: inline-flex; font-size: 0.75rem; font-weight: 700; gap: 0.35rem; margin-left: 0.6rem; margin-top: 0.3rem; min-height: 36px; padding: 0.35rem 0.75rem; transition: var(--transition); }
+    .reload-page-btn:hover { filter: brightness(1.1); }
     html[data-theme="dark"] .alert-error { background: rgba(239,68,68,.15); border-color: rgba(239,68,68,.4); color: #fca5a5; }
+    html[data-theme="dark"] .reload-page-btn { background: #b91c1c; color: #fff; }
     .loading-state { color: var(--text-secondary); padding: 2rem; text-align: center; }
     .loading-state i { display: block; font-size: 1.5rem; margin-bottom: 0.5rem; }
     .whois-result-card { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 12px; box-shadow: var(--shadow-card); margin-top: 1.5rem; overflow: hidden; transition: var(--transition); }
@@ -1973,6 +2002,7 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
         .nav-menu { gap: 0.25rem; }
         .nav-item a { font-size: 0.72rem; min-height: 36px; padding: 0.3rem 0.45rem; }
         .nav-item a span { display: inline-block; }
+        .nav-item-theme { align-self: flex-start; }
         .nav-item-theme button { height: 44px; width: 44px; }
         .info-card-body { padding: 1rem; }
         .info-card-title { font-size: 0.88rem; }
@@ -2164,7 +2194,7 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
                                 <thead><tr class="visually-hidden"><th>Property</th><th>Separator</th><th>Value</th></tr></thead>
                                 <tbody>
                                 <tr>
-                                    <td><i class="fas fa-map-marker-alt" aria-hidden="true"></i>SERVER LOCATION</td>
+                                    <td><i class="fas fa-location-dot" aria-hidden="true"></i>SERVER LOCATION</td>
                                     <td>:</td>
                                     <td>
                                         <?php echo sanitizeOutput($serverLocation); ?>
@@ -2278,7 +2308,7 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
                         <div class="test-tabs">
                             <ul class="nav nav-tabs" id="networkTestTabs" role="tablist" aria-label="Network diagnostic tools">
                                 <?php
-                                /** @var list<array{id: string, icon: string, label: string, desc: string, active: bool, type?: string, link?: string|null}> */
+                                /** @var list<array{id: string, icon: string, label: string, desc: string, active: bool, type?: string}> */
                                 $tabs = [];
                                 $hasHostConfig = ($ipv4 !== '' || $ipv6 !== '');
                                 if ($hasHostConfig && !$ping) {
@@ -2288,7 +2318,6 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
                                         'label' => 'Ping',
                                         'desc' => 'Check network connectivity and packet loss to a host (ICMP ping).',
                                         'active' => true,
-                                        'link' => null
                                     ];
                                 }
                                 if ($hasHostConfig && !$traceroute) {
@@ -2298,7 +2327,6 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
                                         'label' => 'Traceroute',
                                         'desc' => 'Trace the packet path and measure per-hop latency to a host.',
                                         'active' => empty($tabs),
-                                        'link' => null
                                     ];
                                 }
                                 if ($hasHostConfig && !$host_cmd) {
@@ -2308,7 +2336,6 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
                                         'label' => 'Host',
                                         'desc' => 'Perform DNS lookups and resolve hostnames to IP addresses (A/AAAA records).',
                                         'active' => empty($tabs),
-                                        'link' => null
                                     ];
                                 }
                                 if ($hasHostConfig && !$mtr) {
@@ -2318,7 +2345,6 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
                                         'label' => 'MTR',
                                         'desc' => 'Run MTR (combined traceroute and continuous ping) for real-time path and loss diagnostics.',
                                         'active' => empty($tabs),
-                                        'link' => null
                                     ];
                                 }
                                 $tabs[] = [
@@ -2326,9 +2352,8 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
                                     'icon' => 'fa-circle-info',
                                     'label' => 'WHOIS',
                                     'desc' => 'Lookup WHOIS information for any IP address or domain name. Results displayed in a human-readable format.',
-                                    'active' => false,
+                                    'active' => empty($tabs),
                                     'type' => 'ajax',
-                                    'link' => null
                                 ];
                                 $tabs[] = [
                                     'id' => 'dnslookup',
@@ -2337,28 +2362,19 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
                                     'desc' => 'Check DNS records for a domain — A, AAAA, NS, MX, SOA, and TXT records.',
                                     'active' => false,
                                     'type' => 'ajax',
-                                    'link' => null
                                 ];
                                 foreach ($tabs as $tab) :
                                     ?>
 
                                     <li class="nav-item" role="presentation">
-                                        <?php if (isset($tab['link']) && $tab['link'] !== '') : ?>
-                                            <a href="<?php echo sanitizeOutput($tab['link']); ?>"
-                                                class="nav-link <?php echo $tab['active'] ? 'active' : ''; ?>">
-                                                <i class="fas <?php echo sanitizeOutput($tab['icon']); ?>" aria-hidden="true"></i>
-                                                <?php echo sanitizeOutput($tab['label']); ?>
-                                            </a>
-                                        <?php else : ?>
-                                            <button class="nav-link <?php echo $tab['active'] ? 'active' : ''; ?>"
-                                                id="<?php echo sanitizeOutput($tab['id']); ?>-tab" data-bs-toggle="tab"
-                                                data-bs-target="#<?php echo sanitizeOutput($tab['id']); ?>-panel" type="button" role="tab"
-                                                aria-controls="<?php echo sanitizeOutput($tab['id']); ?>-panel"
-                                                aria-selected="<?php echo $tab['active'] ? 'true' : 'false'; ?>">
-                                                <i class="fas <?php echo sanitizeOutput($tab['icon']); ?>" aria-hidden="true"></i>
-                                                <?php echo sanitizeOutput($tab['label']); ?>
-                                            </button>
-                                        <?php endif; ?>
+                                        <button class="nav-link <?php echo $tab['active'] ? 'active' : ''; ?>"
+                                            id="<?php echo sanitizeOutput($tab['id']); ?>-tab" data-bs-toggle="tab"
+                                            data-bs-target="#<?php echo sanitizeOutput($tab['id']); ?>-panel" type="button" role="tab"
+                                            aria-controls="<?php echo sanitizeOutput($tab['id']); ?>-panel"
+                                            aria-selected="<?php echo $tab['active'] ? 'true' : 'false'; ?>">
+                                            <i class="fas <?php echo sanitizeOutput($tab['icon']); ?>" aria-hidden="true"></i>
+                                            <?php echo sanitizeOutput($tab['label']); ?>
+                                        </button>
                                     </li>
                                 <?php endforeach; ?>
                             </ul>
@@ -2475,8 +2491,8 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
         </footer>
     </div>
     <button type="button" id="scrollToTop" class="scroll-top-btn" aria-label="Scroll to top"><i class="fa-solid fa-circle-arrow-up" aria-hidden="true"></i></button>
-    <script src="https://cdn.jsdelivr.net/npm/jquery@3.7.1/dist/jquery.min.js" integrity="sha384-1H217gwSVyLSIfaLxHbE7dRb3v4mYCKbpQvzx0cegeju1MVsGrX5xXxAvs/HgeFs" crossorigin="anonymous" nonce="<?php echo sanitizeOutput($cspNonce); ?>"></script>
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js" integrity="sha384-FKyoEForCGlyvwx9Hj09JcYn3nv7wiPVlz7YYwJrWVcXK/BmnVDxM+D2scQbITxI" crossorigin="anonymous" nonce="<?php echo sanitizeOutput($cspNonce); ?>"></script>
+    <script src="https://cdn.jsdelivr.net/npm/jquery@4.1.0/dist/jquery.min.js" integrity="sha384-UGSi5euAzE1p4sK41+yKs3vtdPcidmaW6fY2NUITZkjIPyMVUUYB/BV4A5Oa8uu2" crossorigin="anonymous" nonce="<?php echo sanitizeOutput($cspNonce); ?>"></script>
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/js/bootstrap.bundle.min.js" integrity="sha384-WyOxWvTyr1QaMPfiPJSv76iReVthorl5uWlFtZPyK0IEB0hGzo9y5Bp9mYanr8Bu" crossorigin="anonymous" nonce="<?php echo sanitizeOutput($cspNonce); ?>"></script>
     <script nonce="<?php echo sanitizeOutput($cspNonce); ?>">
     (function () {
         const rootEl = document.documentElement,
@@ -2484,18 +2500,74 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
             themeIcon = themeBtn ? themeBtn.querySelector("i") : null,
             scrollBtn = document.getElementById("scrollToTop"),
             loaderEl = document.getElementById("progressLoader"),
-            syncThemeUi = () => {
+            activeRequests = new Map(),
+            escapeHtml = str => {
+                if (str === null || str === undefined) return "";
+                return String(str)
+                    .replace(/&/g, "&amp;")
+                    .replace(/</g, "&lt;")
+                    .replace(/>/g, "&gt;")
+                    .replace(/"/g, "&quot;")
+                    .replace(/'/g, "&#39;");
+            },
+            safeFaIcon = name => (typeof name === "string" && /^fa-[a-z0-9-]+$/.test(name)) ? name : "fa-circle-info",
+            safeClassToken = name => String(name || "").toLowerCase().replace(/[^a-z0-9-]/g, ""),
+            recordIcons = { A: "fa-globe", AAAA: "fa-network-wired", NS: "fa-server", MX: "fa-envelope", SOA: "fa-database", TXT: "fa-file-lines" },
+            syncLoader = () => {
+                if (loaderEl) loaderEl.classList.toggle("active", activeRequests.size > 0);
+            },
+            setSubmitBusy = ($form, isBusy) => {
+                const btn = $form.find('button[type="submit"]')[0];
+                if (!btn) return;
+                btn.disabled = isBusy;
+                btn.setAttribute("aria-busy", isBusy ? "true" : "false");
+            },
+            abortTabRequest = tabKey => {
+                const prev = activeRequests.get(tabKey);
+                if (prev) {
+                    activeRequests.delete(tabKey);
+                    prev.abort();
+                    syncLoader();
+                }
+            },
+            syncThemeUi = syncMeta => {
                 const isDark = "dark" === rootEl.getAttribute("data-theme");
+                rootEl.style.colorScheme = isDark ? "dark" : "light";
+                if (syncMeta) {
+                    const colorVal = isDark ? "#0d1117" : "#fafbfc";
+                    document.querySelectorAll('meta[name="theme-color"]').forEach(meta => {
+                        meta.setAttribute("content", colorVal);
+                    });
+                }
                 if (themeIcon) {
                     themeIcon.classList.toggle("fa-sun", isDark);
                     themeIcon.classList.toggle("fa-moon", !isDark);
                 }
                 if (themeBtn) {
                     themeBtn.setAttribute("aria-pressed", isDark ? "true" : "false");
+                    themeBtn.setAttribute("aria-label", isDark ? "Switch to light theme" : "Switch to dark theme");
                 }
             },
-            showInlineError = ($outSec, message) => {
-                $outSec.find(".alert-error").text(message).show();
+            clearInlineError = $outSec => {
+                $outSec.find(".alert-error").hide().empty();
+            },
+            showInlineError = ($outSec, message, includeReload) => {
+                const $err = $outSec.find(".alert-error").empty();
+                if ($err.length) {
+                    $err[0].appendChild(document.createTextNode(message));
+                    if (includeReload) {
+                        const reloadBtn = document.createElement("button");
+                        reloadBtn.type = "button";
+                        reloadBtn.className = "reload-page-btn";
+                        const iconEl = document.createElement("i");
+                        iconEl.className = "fas fa-rotate-right";
+                        iconEl.setAttribute("aria-hidden", "true");
+                        reloadBtn.appendChild(iconEl);
+                        reloadBtn.appendChild(document.createTextNode("Reload Page"));
+                        $err[0].appendChild(reloadBtn);
+                    }
+                    $err.show();
+                }
                 $outSec.addClass("show");
             },
             readErrorMessage = async res => {
@@ -2509,6 +2581,14 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
                     /* plain text fallback */
                 }
                 return raw || ("HTTP " + res.status);
+            },
+            activateTabFromHash = () => {
+                const rawHash = window.location.hash;
+                if (!rawHash || !/^#[a-z0-9-]+-panel$/i.test(rawHash)) return;
+                const targetBtn = document.querySelector('#networkTestTabs button[data-bs-target="' + rawHash + '"]');
+                if (targetBtn && window.bootstrap && window.bootstrap.Tab) {
+                    window.bootstrap.Tab.getOrCreateInstance(targetBtn).show();
+                }
             };
 
         if (themeBtn) {
@@ -2521,7 +2601,7 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
                     /* storage unavailable */
                 }
                 document.cookie = `theme=${nextTheme};path=/;max-age=31536000;samesite=strict${"https:" === location.protocol ? ";secure" : ""}`;
-                syncThemeUi();
+                syncThemeUi(true);
             });
         }
 
@@ -2536,7 +2616,9 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
             });
         }
 
-        syncThemeUi();
+        syncThemeUi(true);
+        activateTabFromHash();
+        window.addEventListener("hashchange", activateTabFromHash);
 
         const fetchWithTimeout = (url, ms) => {
             if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
@@ -2566,43 +2648,48 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
             resolveClientIp("clientIPv6", "https://api6.ipify.org?format=json", "N/A")
         ]);
 
+        $(document).on("click", ".reload-page-btn", () => {
+            window.location.reload();
+        });
+
         $(".network-test-form").on("submit", async function (evt) {
             evt.preventDefault();
             const $form = $(this),
+                tabKey = String($form.attr("data-test-type") || $form.find("input[name=cmd]").val() || "default"),
                 $hostInput = $form.find("input[name=host]"),
                 hostVal = String($hostInput.val() || "").trim(),
                 $outSec = $form.closest(".tab-pane").find(".output-section"),
                 $outBox = $outSec.find(".output-box");
             if (!hostVal) {
-                showInlineError($outSec, "Host or IP address is required.");
+                $outBox.text("");
+                showInlineError($outSec, "Host or IP address is required.", false);
                 $hostInput.trigger("focus");
                 return;
             }
             let cmdVal = String($form.find("input[name=cmd]").val() || "");
             const ipVer = $form.find("select[name=ipversion]");
             if (ipVer.length && "6" === ipVer.val()) cmdVal += "6";
+            abortTabRequest(tabKey);
+            const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+            if (controller) activeRequests.set(tabKey, controller);
+            setSubmitBusy($form, true);
+            syncLoader();
             $outSec.removeClass("show");
-            $outSec.find(".alert-error").hide().text("");
+            clearInlineError($outSec);
             $outBox.text("Running command...");
-            if (loaderEl) loaderEl.classList.add("active");
             const isStreamCmd = ["ping", "ping6", "traceroute", "traceroute6", "mtr", "mtr6"].includes(cmdVal);
             try {
                 const fd = new window.FormData();
                 fd.append("host", hostVal);
                 fd.append("cmd", cmdVal);
                 fd.append("csrf", String($form.find("input[name=csrf]").val() || ""));
-                const res = await fetch(window.location.pathname, { method: "POST", headers: { "X-Requested-With": "XMLHttpRequest" }, body: fd });
-                if (loaderEl) loaderEl.classList.remove("active");
-                if (403 === res.status) {
-                    const errText = await readErrorMessage(res);
-                    $outBox.text("");
-                    showInlineError($outSec, errText);
-                    return;
-                }
+                const fetchOpts = { method: "POST", headers: { "X-Requested-With": "XMLHttpRequest" }, body: fd };
+                if (controller) fetchOpts.signal = controller.signal;
+                const res = await fetch(window.location.pathname, fetchOpts);
                 if (!res.ok) {
                     const errText = await readErrorMessage(res);
                     $outBox.text("");
-                    showInlineError($outSec, errText);
+                    showInlineError($outSec, errText, 403 === res.status);
                     return;
                 }
                 $outSec.addClass("show");
@@ -2631,60 +2718,22 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
                     $outBox.text(text);
                 }
             } catch (err) {
-                if (loaderEl) loaderEl.classList.remove("active");
+                if (err && "AbortError" === err.name) return;
                 $outBox.text("");
-                showInlineError($outSec, `Error: ${(err && err.message) ? err.message : "Unknown error"}`);
-            }
-        });
-
-        $(document).on("click", ".whois-raw-toggle", function () {
-            const $btn = $(this),
-                $rawBox = $btn.next(".whois-raw-box");
-            $rawBox.toggleClass("show");
-            $btn.attr("aria-expanded", $rawBox.hasClass("show") ? "true" : "false");
-            $btn.find("i.fa-chevron-down, i.fa-chevron-up").toggleClass("fa-chevron-down fa-chevron-up");
-        });
-
-        $(".reset-tab-btn").on("click", function () {
-            const $pane = $(this).closest(".tab-pane");
-            $pane.find("form")[0].reset();
-            $pane.find(".output-section").removeClass("show");
-            $pane.find(".alert-error").hide().text("");
-            $pane.find(".output-box").text("");
-            $pane.find(".ajax-result-container").empty();
-        });
-    })();
-
-    (function () {
-        const escapeHtml = str => {
-            if (str === null || str === undefined) return "";
-            return String(str)
-                .replace(/&/g, "&amp;")
-                .replace(/</g, "&lt;")
-                .replace(/>/g, "&gt;")
-                .replace(/"/g, "&quot;")
-                .replace(/'/g, "&#39;");
-        };
-        const safeFaIcon = name => (typeof name === "string" && /^fa-[a-z0-9-]+$/.test(name)) ? name : "fa-circle-info";
-        const safeClassToken = name => String(name || "").toLowerCase().replace(/[^a-z0-9-]/g, "");
-        const recordIcons = { A: "fa-globe", AAAA: "fa-network-wired", NS: "fa-server", MX: "fa-envelope", SOA: "fa-database", TXT: "fa-file-lines" };
-        const loader = document.getElementById("progressLoader");
-        const readAjaxError = async res => {
-            const raw = await res.text();
-            try {
-                const parsed = JSON.parse(raw);
-                if (parsed && typeof parsed.error === "string" && parsed.error.trim() !== "") {
-                    return parsed.error;
+                showInlineError($outSec, `Error: ${(err && err.message) ? err.message : "Unknown error"}`, false);
+            } finally {
+                if (!controller || activeRequests.get(tabKey) === controller) {
+                    activeRequests.delete(tabKey);
+                    setSubmitBusy($form, false);
+                    syncLoader();
                 }
-            } catch (err) {
-                /* plain text fallback */
             }
-            return raw || "Error occurred";
-        };
+        });
 
         $(".ajax-test-form").on("submit", async function (evt) {
             evt.preventDefault();
             const $form = $(this),
+                tabKey = String($form.attr("data-test-type") || $form.find("input[name=cmd]").val() || "ajax"),
                 $hostInput = $form.find("input[name=host]"),
                 hostVal = String($hostInput.val() || "").trim(),
                 cmdVal = String($form.find("input[name=cmd]").val() || ""),
@@ -2693,26 +2742,30 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
                 $outSec = $pane.find(".output-section"),
                 $resContainer = $pane.find(".ajax-result-container");
             if (!hostVal) {
-                $outSec.find(".alert-error").text("Host or domain is required.").show();
-                $outSec.addClass("show");
+                $resContainer.empty();
+                showInlineError($outSec, "Host or domain is required.", false);
                 $hostInput.trigger("focus");
                 return;
             }
-            $outSec.removeClass("show");
-            $outSec.find(".alert-error").hide().text("");
+            abortTabRequest(tabKey);
+            const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+            if (controller) activeRequests.set(tabKey, controller);
+            setSubmitBusy($form, true);
+            syncLoader();
+            clearInlineError($outSec);
             $resContainer.html('<div class="loading-state" role="status"><i class="fas fa-spinner fa-spin" aria-hidden="true"></i>Memproses ' + escapeHtml("whois" === cmdVal ? "WHOIS" : "DNS") + " lookup untuk <strong>" + escapeHtml(hostVal) + "</strong>...</div>");
             $outSec.addClass("show");
-            if (loader) loader.classList.add("active");
             try {
                 const fd = new window.FormData();
                 fd.append("host", hostVal);
                 fd.append("cmd", cmdVal);
                 fd.append("csrf", csrfVal);
-                const res = await fetch(window.location.pathname, { method: "POST", headers: { "X-Requested-With": "XMLHttpRequest" }, body: fd });
-                if (loader) loader.classList.remove("active");
+                const fetchOpts = { method: "POST", headers: { "X-Requested-With": "XMLHttpRequest" }, body: fd };
+                if (controller) fetchOpts.signal = controller.signal;
+                const res = await fetch(window.location.pathname, fetchOpts);
                 if (!res.ok) {
-                    $outSec.find(".alert-error").text(await readAjaxError(res)).show();
                     $resContainer.empty();
+                    showInlineError($outSec, await readErrorMessage(res), 403 === res.status);
                     return;
                 }
                 const data = await res.json();
@@ -2724,7 +2777,7 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
                         } else if (whoisData.parsed && whoisData.parsed.length) {
                             html += '<div class="whois-result-card"><div class="whois-result-header"><i class="fas fa-circle-info" aria-hidden="true"></i> Informasi WHOIS untuk ' + escapeHtml(whoisData.host) + '</div><table class="whois-result-table"><tbody>';
                             whoisData.parsed.forEach(function (item) {
-                                html += '<tr><td><i class="fas ' + safeFaIcon(item.icon) + '" aria-hidden="true"></i> ' + escapeHtml(item.key) + '<span class="whois-info-tip"><i class="fas fa-question-circle" aria-hidden="true"></i> ' + escapeHtml(item.info) + '</span></td><td>' + escapeHtml(item.value) + '</td></tr>';
+                                html += '<tr><td><i class="fas ' + safeFaIcon(item.icon) + '" aria-hidden="true"></i> ' + escapeHtml(item.key) + '<span class="whois-info-tip"><i class="fas fa-circle-question" aria-hidden="true"></i> ' + escapeHtml(item.info) + '</span></td><td>' + escapeHtml(item.value) + '</td></tr>';
                             });
                             html += '</tbody></table><button type="button" class="whois-raw-toggle" aria-expanded="false"><i class="fas fa-code" aria-hidden="true"></i> Raw WHOIS Data <i class="fas fa-chevron-down" aria-hidden="true"></i></button><pre class="whois-raw-box">' + escapeHtml(whoisData.raw || "") + '</pre></div>';
                         } else {
@@ -2761,7 +2814,7 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
                                 });
                                 html += "</tbody></table></div>";
                             } else if (typeErr === "") {
-                                html += '<div class="dns-no-records"><i class="fas fa-info-circle" aria-hidden="true"></i> Tidak ada record ' + type + " yang ditemukan</div>";
+                                html += '<div class="dns-no-records"><i class="fas fa-circle-info" aria-hidden="true"></i> Tidak ada record ' + type + " yang ditemukan</div>";
                             }
                             html += "</div>";
                         });
@@ -2775,10 +2828,40 @@ if (isset($_COOKIE['theme']) && in_array($_COOKIE['theme'], ['light', 'dark'], t
                 }
                 $("html,body").animate({ scrollTop: Math.max(0, $outSec.offset().top - 80) }, 300);
             } catch (err) {
-                if (loader) loader.classList.remove("active");
-                $outSec.find(".alert-error").text("Error: " + ((err && err.message) ? err.message : "Unknown error")).show();
+                if (err && "AbortError" === err.name) return;
                 $resContainer.empty();
+                showInlineError($outSec, "Error: " + ((err && err.message) ? err.message : "Unknown error"), false);
+            } finally {
+                if (!controller || activeRequests.get(tabKey) === controller) {
+                    activeRequests.delete(tabKey);
+                    setSubmitBusy($form, false);
+                    syncLoader();
+                }
             }
+        });
+
+        $(document).on("click", ".whois-raw-toggle", function () {
+            const $btn = $(this),
+                $rawBox = $btn.next(".whois-raw-box");
+            $rawBox.toggleClass("show");
+            $btn.attr("aria-expanded", $rawBox.hasClass("show") ? "true" : "false");
+            $btn.find("i.fa-chevron-down, i.fa-chevron-up").toggleClass("fa-chevron-down fa-chevron-up");
+        });
+
+        $(".reset-tab-btn").on("click", function () {
+            const $pane = $(this).closest(".tab-pane"),
+                $form = $pane.find("form"),
+                tabKey = String($form.attr("data-test-type") || $form.find("input[name=cmd]").val() || "");
+            if (tabKey) abortTabRequest(tabKey);
+            if ($form[0]) {
+                $form[0].reset();
+                setSubmitBusy($form, false);
+            }
+            const $outSec = $pane.find(".output-section");
+            $outSec.removeClass("show");
+            clearInlineError($outSec);
+            $pane.find(".output-box").text("");
+            $pane.find(".ajax-result-container").empty();
         });
     })();
 

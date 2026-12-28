@@ -93,16 +93,16 @@ Alsyundawy PHP Looking Glass is a single-file network diagnostics utility engine
 
 All external CDN assets were verified directly against `cdn.jsdelivr.net` using `openssl dgst -sha384 -binary | openssl base64 -A`:
 
-- **Bootstrap 5.3.8 CSS** (`https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css`):
-  `sha384-sRIl4kxILFvY47J16cr9ZwB07vP4J8+LH7qKQnuqkuIAvNWLzeN8tE5YBujZqJLB`
-- **Font Awesome 6.7.2 CSS** (`https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.7.2/css/all.min.css`):
-  `sha384-nRgPTkuX86pH8yjPJUAFuASXQSSl2/bBUiNV47vSYpKFxHJhbcrGnmlYpYJMeD7a`
-- **jQuery 3.7.1 JS** (`https://cdn.jsdelivr.net/npm/jquery@3.7.1/dist/jquery.min.js`):
-  `sha384-1H217gwSVyLSIfaLxHbE7dRb3v4mYCKbpQvzx0cegeju1MVsGrX5xXxAvs/HgeFs`
-- **Bootstrap 5.3.8 JS Bundle** (`https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js`):
-  `sha384-FKyoEForCGlyvwx9Hj09JcYn3nv7wiPVlz7YYwJrWVcXK/BmnVDxM+D2scQbITxI`
+- **Bootstrap 5.3.9 CSS** (`https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/css/bootstrap.min.css`):
+  `sha384-yEPZ7jP9S0QKiUQ0m3jjsO4ProIW7wvR9gXkI7JOGa2XVsw53Yke2bsdkBbjmmiX`
+- **Font Awesome 7.3.1 CSS** (`https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@7.3.1/css/all.min.css`):
+  `sha384-qrALq7+6jBOZIQsNnT6xGkMDru64qD6uTlDra39xrt2SoXl4pO3FX6Roz/RpR/BS`
+- **jQuery 4.1.0 JS** (`https://cdn.jsdelivr.net/npm/jquery@4.1.0/dist/jquery.min.js`):
+  `sha384-UGSi5euAzE1p4sK41+yKs3vtdPcidmaW6fY2NUITZkjIPyMVUUYB/BV4A5Oa8uu2`
+- **Bootstrap 5.3.9 JS Bundle** (`https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/js/bootstrap.bundle.min.js`):
+  `sha384-WyOxWvTyr1QaMPfiPJSv76iReVthorl5uWlFtZPyK0IEB0hGzo9y5Bp9mYanr8Bu`
 
-Unused `purecss@3.0.0` was removed in `v1.1.4` to reduce render-blocking CSS and supply-chain surface.
+Unused `purecss@3.0.0` was removed in `v1.1.4` to reduce render-blocking CSS and supply-chain surface. Legacy FA5 icon aliases (`fa-map-marker-alt`, `fa-question-circle`, `fa-info-circle`) were updated to FA7 canonical names (`fa-location-dot`, `fa-circle-question`, `fa-circle-info`), and `.min-w-0` was defined locally because Bootstrap 5.3.9 does not ship a `.min-w-0` utility.
 
 ### ADR-009: Reverse-Proxy TLS Detection & PHP2Shell Mitigation
 
@@ -141,8 +141,8 @@ Verified programmatically via WCAG 2.2 relative-luminance formula:
 | **2. Resource & Concurrency** | 6 | Resource Leak Review | **PASS** | Stdin pipe closed immediately; stdout/stderr drained and closed; `fopen()` handle closed on exit; `connection_aborted()` breaks early. |
 | **2. Resource & Concurrency** | 7 | Concurrency Review | **PASS** | `session_write_close()` called before all blocking `proc_open()` calls (`whois`, `dnslookup`, streaming commands) and download streaming. |
 | **2. Resource & Concurrency** | 8 | Thread Safety Review | **PASS** | Zero global mutable state across requests; stateless process execution; per-request CSPRNG CSP nonce. |
-| **3. Code Hygiene** | 9 | Dead Code Review | **PASS** | Removed unused PureCSS CDN link, unused Montserrat/Roboto Google Fonts, unused `cdnjs.cloudflare.com` preconnect, dead `.btn-green` CSS, fake `SearchAction` schema, dead `ini_set()` calls, and unused `$_ =` assignment. |
-| **3. Code Hygiene** | 10 | Duplicate Code Review | **PASS** | Centralized helpers (`sanitizeOutput`, `isHttpsRequest`, `validateHost`, `runProcess`, `readErrorMessage`, `safeFaIcon`); byte-for-byte parity between `index.php` and `lg-github-1.1.4.php`. |
+| **3. Code Hygiene** | 9 | Dead Code Review | **PASS** | Removed unused PureCSS CDN link, unused Montserrat/Roboto Google Fonts, unused `cdnjs.cloudflare.com` preconnect, dead `.btn-green` CSS, dead `$tab['link']` branch, fake `SearchAction` schema, dead `ini_set()` calls, and unused `$_ =` assignment. |
+| **3. Code Hygiene** | 10 | Duplicate Code Review | **PASS** | Unified streaming and AJAX JS IIFEs (eliminating duplicate `readErrorMessage`/`readAjaxError` and loader state); centralized PHP helpers; byte-for-byte parity between `index.php` and `lg-github-1.1.4.php`. |
 | **3. Code Hygiene** | 11 | Circular Dependency Review | **PASS** | Single-file zero-include PHP architecture with strictly acyclic helper calls. |
 | **4. Security & Trust** | 12 | Security CVE/CWE/CVSS (OWASP Top 10:2025) | **PASS** | A01 SSRF/path-traversal mitigated; A02 headers/COOP/`X-Powered-By` removal; A03 SRI verified; A05 nonce CSP + `proc_open` argv; A07 session fixation + Strict cookies; A10 explicit fail-closed errors; PHP2Shell `CVE-2026-109618`/`109619` runtime upgrade documented. |
 | **4. Security & Trust** | 13 | Input Validation Review | **PASS** | `normalizeHostInput()`, `validateHost($host, $allowPrivateTargets)`, dotfile/null-byte/extension allowlist in download handler, regex-allowlisted FA icons & CSS tokens in JS. |
@@ -152,11 +152,11 @@ Verified programmatically via WCAG 2.2 relative-luminance formula:
 | **5. Architecture & Structure** | 17 | Module Review | **PASS** | Focused helper functions for HTTP/TLS, host validation, process I/O, and JSON responses. |
 | **5. Architecture & Structure** | 18 | Interface Review | **PASS** | Stable GET (`?download=`) and POST (`host`, `cmd`, `csrf`) contracts; `jsonResponse()` returns structured `{error}` / `{parsed, raw}` / `{records, errors}`. |
 | **5. Architecture & Structure** | 19 | Integration Review | **PASS** | Live `https://alsyundawy.test` Apache/PHP integration; error pages `400.html`–`504.html` hardened with relative `./` recovery links. |
-| **5. Architecture & Structure** | 20 | Dependency Review | **PASS** | Zero Composer/npm runtime dependencies; all 4 CDN assets verified via SHA-384 SRI; GitHub Actions pinned to 40-char SHAs (Dependabot PRs #11–#15 merged). |
+| **5. Architecture & Structure** | 20 | Dependency Review | **PASS** | Zero Composer/npm runtime dependencies; all 4 CDN assets upgraded (`bootstrap@5.3.9`, `fontawesome-free@7.3.1`, `jquery@4.1.0`) and verified via live SHA-384 SRI; GitHub Actions pinned to latest 40-char SHAs (`Super-Linter v9.0.0`, `MegaLinter v10.2.0`, `CodeQL v4.39.7`, `Trivy v0.36.0`, `upload-pages-artifact v5.0.1`, `deploy-pages v5.0.1`). |
 | **6. Compatibility** | 21 | API Compatibility Review | **PASS** | All existing endpoints, POST fields, and response shapes preserved. |
 | **6. Compatibility** | 22 | Backward Compatibility Review | **PASS** | PHP 8.1+ compatible; `AbortController` fallback for older browsers; `100vh` fallback before `100dvh`; existing test download filenames (`250MB`, `500MB`, `1GB`) preserved. |
 | **6. Compatibility** | 23 | Scalability Review | **PASS** | Stateless command execution, closed sessions during streaming, bounded download streams (`2048 MB` max). |
-| **7. Quality & Assurance** | 24 | Linter Review | **CI-PENDING** | Local linters intentionally skipped on macOS (zero-local-build policy, no `.env.vm` present). Configs updated (`phpcs.xml`, `phpstan.neon`, `psalm.xml`, `.php-cs-fixer.dist.php`); automated GitHub Actions (`Super-Linter`, `MegaLinter`, `CodeQL`, `DevSkim`) run on push. |
+| **7. Quality & Assurance** | 24 | Linter Review | **CI-PENDING** | Local linters intentionally skipped on macOS (zero-local-build policy, no `.env.vm` present). Resolved all 11 Psalm 6.20.1 strict-analysis errors in `index.php`, renamed `backBtn` → `back-btn` in error pages (`htmlhint`), replaced `devskim.yml` with `trivy.yml`, ignored `x.com` in `.lycheeignore`, and disabled non-applicable `COPYPASTE_JSCPD`/`SPELL_CSPELL`/`REPOSITORY_OSV_SCANNER` in `.mega-linter.yml`. |
 | **7. Quality & Assurance** | 25 | Coding Standard Review | **PASS** | Strict types, PSR-12 brace/spacing style, zero inline event handlers (`onclick`) in `index.php` or `400.html`–`504.html`. |
 | **7. Quality & Assurance** | 26 | Maintainability Review | **PASS** | Synchronized docs, exact line numbers, accurate OWASP 2025 references, `.env.example` template, `.gitignore` protects `.env` & `.env.vm`. |
 | **7. Quality & Assurance** | 27 | Readability Review | **PASS** | Semantic CSS utility classes replacing inline styles; meaningful JS variable names; concise rationale comments. |
@@ -175,7 +175,7 @@ Verified programmatically via WCAG 2.2 relative-luminance formula:
   /usr/local/bin/bash ~/.gemini/config/scripts/vm-exec.sh lint --all
   ```
 
-- **GitHub Actions CI:** Pushing to `main` executes `Super-Linter`, `MegaLinter`, `CodeQL`, and `DevSkim` remotely on Ubuntu runners with zero load on the local laptop.
+- **GitHub Actions CI:** Pushing to `main` executes `Super-Linter v9.0.0`, `MegaLinter v10.2.0` (including `Psalm 6.20.1`, `PHPCS`, `HTML`, `Markdown`, `YAML`, `JSON`, `Lychee`, `Gitleaks`, `Trivy`, `Actionlint`, `Zizmor`), `CodeQL v4.39.7`, `Trivy v0.36.0` (replacing removed `DevSkim`), and `Deploy Jekyll` remotely on Ubuntu runners with zero load on the local laptop.
 - **Localhost PHP Runtime Notice:** `https://alsyundawy.test` responded with `X-Powered-By: PHP/8.4.23` prior to `header_remove()`. Upgrade the local Apache/FlyEnv PHP runtime to **PHP 8.4.27+** (or **8.5.12+**) to fully remediate PHP2Shell (`CVE-2026-109618` / `CVE-2026-109619`).
 
 ---
@@ -186,8 +186,8 @@ Verified programmatically via WCAG 2.2 relative-luminance formula:
 ====================================================================================================
 FILE NAME             FILE SIZE     SHA-256 CRYPTOGRAPHIC CHECKSUM
 ====================================================================================================
-index.php             157,532 B     d979f35916cdcfb739b80be8da068e1b7a031145492347ceb0065b2f62ef9028
-lg-github-1.1.4.php   157,532 B     d979f35916cdcfb739b80be8da068e1b7a031145492347ceb0065b2f62ef9028
+index.php             161,969 B     7dfdd58dffec7ee61daa20c9fa456bc2229f67491aa5b0e3c80f49eb426e1ed7
+lg-github-1.1.4.php   161,969 B     7dfdd58dffec7ee61daa20c9fa456bc2229f67491aa5b0e3c80f49eb426e1ed7
 ====================================================================================================
 ```
 
