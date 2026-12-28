@@ -92,6 +92,7 @@ No extra toolbars, modals, dropdowns, filter bars, or collapsed mobile navbars w
 
 - Unescaped `$metaDescription` (escaped at echo only), JSON-LD `dateModified` pinned to `APP_UPDATED`, `php-looking-glass.png` screenshot URL, `og:image` `1134×909`, `hreflang="x-default"`, relative favicon/manifest URLs, and populated `site.webmanifest`.
 - `role="tablist"` / `role="presentation"`, `aria-live="polite"`, `role="alert"`, `aria-pressed`, `aria-expanded`, skip-link, `:focus-visible`, `scroll-margin-top`, `prefers-reduced-motion`, `h1` → `h2` → `h3`, iOS `16px` mobile input floor, `44px` mobile touch targets, and breakpoints from `320px` to `3840px` (4K) with safe-area insets.
+- **`.data-table` Alignment Fix (`index.php`, `lg-github-1.1.4.php`, and backported to `lg-github-1.1.3.php`):** Switched from `table-layout: fixed` (`40% / 5% / 55%`) to `table-layout: auto`, `vertical-align: middle`, `white-space: nowrap` label column (`width: 146px` desktop / `auto` at `<= 576px`), centered `:` column (`width: 14px` / `12px` mobile), `overflow-wrap: anywhere` value column, and `margin-right: 0.35rem` icon spacing (lines `2096–2101` & `2286–2288` in `1.1.4`; lines `1633–1638` & `1802–1804` in `1.1.3`).
 
 ---
 
@@ -123,13 +124,14 @@ All `.github/workflows/*.yml` actions are pinned to 40-char commit SHAs (`devski
 ====================================================================================================
 FILE NAME             FILE SIZE     SHA-256 CHECKSUM
 ====================================================================================================
-index.php             180,462 B     a0f8ecf44e641a2491942dea2acc9713ad5fbf1d24b6f42fa0a68e3ecd9a51b2
-lg-github-1.1.4.php   180,462 B     a0f8ecf44e641a2491942dea2acc9713ad5fbf1d24b6f42fa0a68e3ecd9a51b2
+index.php             180,576 B     ab463d6f4f9195b18f6d1af5db5e97176ff09c41f61ffa1581b3b48c1795366c
+lg-github-1.1.4.php   180,576 B     ab463d6f4f9195b18f6d1af5db5e97176ff09c41f61ffa1581b3b48c1795366c
+lg-github-1.1.3.php   139,786 B     fda6cfd76bc7d1c7ca1570872635bf6b2ff64dec1edea5c974cec44fd7667e59
 ====================================================================================================
 ```
 
 - Do not modify gitignored drafts (`index-1.1.*.php`).
-- Never commit `.env` or `.env.vm` (local URL `https://alsyundawy.test` lives in gitignored `.env`; template in `.env.example`).
+- Never commit `.env`, `.env.vm`, or `.vscode/settings.json` (local URL `https://alsyundawy.test` lives in gitignored `.env`; template in `.env.example`; local `.vscode/settings.json` disables `phpResolver.enableWorkspaceDiagnosticsModule` and `phpResolver.definitionUsePersistentCache` to silence cross-snapshot duplicate warnings).
 - Verify live SRI hashes whenever changing CDN URLs:
 
   ```bash

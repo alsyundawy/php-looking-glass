@@ -38,7 +38,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Updated pinned 40-char SHAs (`super-linter` `v9.0.0`, `codeql-action` `v4.39.7`, `upload-pages-artifact`/`deploy-pages` `v5.0.1`), set top-level `permissions: {}` in `super-linter.yml`, updated `.lycheeignore` (`https://x\.com/.*`) and `.mega-linter.yml` (`DISABLE_LINTERS: [COPYPASTE_JSCPD, SPELL_CSPELL, REPOSITORY_OSV_SCANNER]`).
 - All 5 GitHub Actions workflows verified `success` (`Super-Linter`, `MegaLinter`, `CodeQL Advanced`, `Trivy Security Scan`, `Deploy Jekyll`) prior to release squash.
 - Added `.env.example` (gitignoring `.env` and `.env.vm`); synced `README.md`, `README-ID.md`, `DOCNOTE.md`, `SECURITY.md`, and PHP linter configs.
-- Exported byte-for-byte identical release file `lg-github-1.1.4.php` (`180,462 B`, SHA-256 `a0f8ecf44e641a2491942dea2acc9713ad5fbf1d24b6f42fa0a68e3ecd9a51b2`).
+- Fixed `.data-table` alignment in `SERVER INFO` and `YOUR IP ADDRESS` cards (`table-layout: auto`, `white-space: nowrap` on labels, aligned `:` column at `146px` desktop / compact `auto` on `<= 576px`, `vertical-align: middle`, `margin-right: 0.35rem` icon spacing) in `index.php` and `lg-github-1.1.4.php`, and backported the same CSS fix to `lg-github-1.1.3.php` (lines `1633–1638` and `1802–1804`; `139,786 B`, SHA-256 `fda6cfd76bc7d1c7ca1570872635bf6b2ff64dec1edea5c974cec44fd7667e59`) so `SERVER LOCATION` and `JAKARTA - INDONESIA` no longer wrap awkwardly or leave a wide gap after `:`.
+- Exported byte-for-byte identical release file `lg-github-1.1.4.php` (`180,576 B`, SHA-256 `ab463d6f4f9195b18f6d1af5db5e97176ff09c41f61ffa1581b3b48c1795366c`).
+- Updated local gitignored `.vscode/settings.json` to disable `phpResolver.enableWorkspaceDiagnosticsModule` and `phpResolver.definitionUsePersistentCache` to suppress cross-snapshot duplicate function warnings in the editor.
 
 ---
 
@@ -88,6 +90,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Synchronized Release Distribution:** Generated and verified standalone release file `lg-github-1.1.3.php` in 100% parity with `index.php`.
 - **100% Static Analysis Clean:** Zero errors across PHPCS (PSR-12), PHPStan (Level Max), Psalm (Level 1), and PHP-CS-Fixer.
+- **`.data-table` Layout Backport (2026-12-29):** Applied the `1.1.4` `.data-table` CSS alignment fix (`table-layout: auto`, `white-space: nowrap` labels, aligned `:` column at `146px` desktop / `auto` at `<= 576px`) to `lg-github-1.1.3.php` (lines `1633–1638` and `1802–1804`; `139,786 B`, SHA-256 `fda6cfd76bc7d1c7ca1570872635bf6b2ff64dec1edea5c974cec44fd7667e59`).
 
 ---
 
